@@ -1,0 +1,876 @@
+"""MedCheck · seguimiento local del plan de Medicina (Udelar).
+Ejecutar: python MedCheck.py
+No requiere bibliotecas externas: Python 3.10+ y Tkinter.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from pathlib import Path
+import sqlite3
+import sys
+import tkinter as tk
+from tkinter import ttk, messagebox, font
+
+VERSION = "1.7.1"
+RELEASE_DATE = "28/12/2026"
+APP_DIR = Path(__file__).resolve().parent
+DB_PATH = APP_DIR / "progreso.sqlite3"
+IMAGES_DIR = APP_DIR / "imagenes"
+
+# Paleta MedCheck: tonos intensos solo como acento.
+SURFACE = "#493B40"
+WHITE = "#FFFFFF"
+INK = "#F4E8EA"
+WINE = "#4F000B"
+BG = "#382D30"
+BURGUNDY = "#720026"
+ROSE = "#CE4257"
+CORAL = "#FF7F51"
+ORANGE = "#FF9B54"
+MUTED = "#D9C6C9"
+LINE = "#655057"
+SOFT = "#573740"
+LOCKED = "#403539"
+LOCK_TEXT = "#C9B6BB"
+FONT = "Bahnschrift"
+
+
+BUTTON_FILES = {
+    CORAL: "aprobar", ORANGE: "aprobar_activo",
+    BURGUNDY: "aprobada", WINE: "aprobada_activo",
+    BG: "bloqueada", LINE: "resaltado", SURFACE: "secundario",
+}
+
+
+class RoundedButton(tk.Canvas):
+    def __init__(self, parent, command, *, compact=False):
+        super().__init__(parent, bg=parent["bg"], bd=0, highlightthickness=0,
+                         takefocus=True, cursor="hand2")
+        self.command = command
+        self.face = font.Font(root=self, family=FONT, size=9 if compact else 10,
+                              weight="normal" if compact else "bold")
+        self.compact = compact
+        self.hover = False
+        self.bind("<Enter>", lambda e: self.highlight(True))
+        self.bind("<Leave>", lambda e: self.highlight(False))
+        self.bind("<FocusIn>", self.paint)
+        self.bind("<FocusOut>", self.paint)
+        self.bind("<Button-1>", lambda e: self.focus_set())
+        self.bind("<ButtonRelease-1>", self.release)
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda e: self.invoke())
+
+    def style(self, text, bg, fg, activebackground, activeforeground):
+        self.caption = text
+        self.normal = bg, fg
+        self.active = activebackground, activeforeground
+        target = self.winfo_fpixels("1i") * (106/96 if self.compact else 1.25)
+        sizes = {106: 26, 132: 32, 160: 40, 212: 52} if self.compact else {120: 32, 150: 40, 180: 48, 240: 64}
+        self.w = min(sizes, key=lambda width: abs(width - target))
+        self.h = sizes[self.w]
+        self.configure(width=self.w, height=self.h, bg=self.master["bg"])
+        self.paint()
+        return self
+
+    def highlight(self, hover):
+        self.hover = hover
+        self.paint()
+
+    def button_image(self, color):
+        root = self.winfo_toplevel()
+        cache = root.__dict__.setdefault("_button_images", {})
+        key = color, self.w
+        if key not in cache:
+            path = IMAGES_DIR / f"{BUTTON_FILES[color]}_{self.w}.png"
+            cache[key] = tk.PhotoImage(master=root, file=str(path))
+        return cache[key]
+
+    def paint(self, event=None):
+        self.delete("all")
+        bg, fg = self.active if self.hover else self.normal
+        w, h = self.w, self.h
+        r = h / 2
+        self.create_image(0, 0, anchor="nw", image=self.button_image(bg))
+        self.create_text(w/2, r, text=self.caption, font=self.face, fill=fg)
+        if self.focus_get() is self:
+            self.create_line(r, h-5, w-r, h-5, fill=fg, width=2)
+
+    def release(self, event):
+        if 0 <= event.x < self.w and 0 <= event.y < self.h:
+            self.invoke()
+
+    def invoke(self):
+        self.command()
+        return "break"
+
+
+
+@dataclass(frozen=True)
+class Subject:
+    id: int
+    code: str
+    name: str
+    year: int
+    term: str
+    credits: int
+    all_of: tuple[int, ...] = ()
+    any_of: tuple[int, ...] = ()
+    note: str = ""
+
+
+FIRST_TRIENNIUM = tuple(range(1, 15))
+MC1_OPTIONS = tuple(range(5, 14))
+BASE_CLINIC = FIRST_TRIENNIUM + (15, 16)
+CLINICAL_OPTIONS = (17, 18, 19, 21, 23)
+SUBJECTS = (
+    Subject(1, "MIBCM", "Introducción a la Biología Celular y Molecular", 1, "1.er semestre", 10),
+    Subject(2, "MIBES", "Introducción a la Bioestadística", 1, "1.er semestre", 5),
+    Subject(3, "MSPHB", "Salud Pública y Humanidades", 1, "1.er semestre", 11),
+    Subject(4, "MAT1", "Aprendizaje en Territorio 1", 1, "1.er semestre", 14),
+    Subject(5, "MBCM", "Biología Celular y Molecular", 1, "2.º semestre", 37, (1,)),
+    Subject(6, "MAT2", "Aprendizaje en Territorio 2", 1, "2.º semestre", 8, (4,)),
+    Subject(7, "MANAT", "Anatomía (CBCC2)", 2, "3.er semestre", 34, (3,)),
+    Subject(8, "MBDT", "Biología del Desarrollo y de los Tejidos", 2, "3.er semestre", 11, (5,)),
+    Subject(9, "MHESA", "Histología y Embriología de Sistemas y Aparatos", 2, "4.º semestre", 6, (5,)),
+    Subject(10, "BCC3N", "Neurociencias (sin Histología)", 2, "4.º semestre", 21, (5,)),
+    Subject(11, "BCC4C", "Cardiovascular y Respiratorio (sin Histología)", 2, "4.º semestre", 18, (5,)),
+    Subject(12, "BCC5", "Digestivo, Renal, Endocrino, Metabolismo y Reproducción", 3, "5.º semestre", 45, (5, 7)),
+    Subject(13, "BCC6", "Hematología e Inmunobiología", 3, "6.º semestre", 27, (5,)),
+    Subject(14, "MC1", "Metodología Científica 1", 3, "6.º semestre", 18, (2,), MC1_OPTIONS),
+    Subject(15, "M4PNA", "Medicina en el Primer Nivel de Atención (CIMGI)", 4, "Anuales · 7.º y 8.º semestre", 20, FIRST_TRIENNIUM),
+    Subject(16, "M4BCP", "Bases Científicas de la Patología", 4, "Anuales · 7.º y 8.º semestre", 35, FIRST_TRIENNIUM),
+    Subject(17, "M4PED", "Pediatría", 4, "8.º semestre", 27, FIRST_TRIENNIUM),
+    Subject(18, "M4GYN", "Ginecología y Neonatología", 4, "8.º semestre", 28, BASE_CLINIC),
+    Subject(19, "MCM", "Clínica Médica", 5, "9.º y 10.º semestre", 87, BASE_CLINIC),
+    Subject(20, "MPMT", "Patología Médica y Terapéutica", 5, "9.º y 10.º semestre", 23, FIRST_TRIENNIUM + (16,)),
+    Subject(21, "M6CQ", "Clínica Quirúrgica", 6, "11.º y 12.º semestre", 57, BASE_CLINIC),
+    Subject(22, "M6PQ", "Patología Quirúrgica", 6, "11.º y 12.º semestre", 11, FIRST_TRIENNIUM + (16,)),
+    Subject(23, "M6MFC", "MFC – Salud Mental en Comunidad – Psicología Médica", 6, "11.º y 12.º semestre", 17, FIRST_TRIENNIUM + (15,)),
+    Subject(24, "M6MC2", "Metodología Científica 2", 6, "11.º y 12.º semestre", 25, BASE_CLINIC, CLINICAL_OPTIONS),
+    Subject(25, "INTO", "Internado Rotatorio", 7, "13.º y 14.º semestre", 146, tuple(range(1, 25))),
+)
+BY_ID = {subject.id: subject for subject in SUBJECTS}
+TOTAL_CREDITS = sum(subject.credits for subject in SUBJECTS)
+ALL_IDS = frozenset(BY_ID)
+MILESTONES = (
+    ("4.º año", "Llegar a cuarto año", frozenset(FIRST_TRIENNIUM)),
+    ("Internado", "Llegar al internado", frozenset(range(1, 25))),
+    ("Título", "Terminar la carrera", ALL_IDS),
+)
+
+
+def credit_sum(ids):
+    return sum(BY_ID[i].credits for i in ids if i in BY_ID)
+
+
+def missing_requirements(subject, approved):
+    required = tuple(i for i in subject.all_of if i not in approved)
+    alternatives = subject.any_of if subject.any_of and not set(subject.any_of) & approved else ()
+    return required, alternatives
+
+
+def eligible(subject, approved):
+    return not any(missing_requirements(subject, approved))
+
+
+def undo_with_dependents(subject_id, approved):
+    """Devuelve el conjunto válido restante y todas las aprobaciones a retirar."""
+    original = set(approved)
+    remaining = original - {subject_id}
+    while True:
+        blocked = {i for i in remaining if not eligible(BY_ID[i], remaining)}
+        if not blocked:
+            return remaining, original - remaining
+        remaining -= blocked
+
+
+class ProgressStore:
+    """Base de datos SQLite local. Cada cambio es una transacción."""
+    def __init__(self, path=DB_PATH):
+        self.conn = sqlite3.connect(path)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS aprobadas "
+                          "(materia_id INTEGER PRIMARY KEY, fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        self.conn.commit()
+
+    def load(self):
+        return {row[0] for row in self.conn.execute("SELECT materia_id FROM aprobadas")} & ALL_IDS
+
+    def save(self, approved):
+        approved = set(approved)
+        if not approved <= ALL_IDS:
+            raise ValueError("Materia desconocida")
+        with self.conn:
+            self.conn.executemany("DELETE FROM aprobadas WHERE materia_id = ?",
+                                  [(i,) for i in self.load() - approved])
+            self.conn.executemany("INSERT OR IGNORE INTO aprobadas(materia_id) VALUES (?)",
+                                  [(i,) for i in approved])
+
+    def close(self):
+        self.conn.close()
+
+
+WINDOWS_APP_ID = "Provi.MedCheck.Medicina"
+
+
+def windows_taskbar(hwnd, *, clear=False):
+    """Indicar a Windows cómo volver a abrir la app desde la barra de tareas."""
+    import ctypes as ct
+    from uuid import UUID
+
+    class PropertyKey(ct.Structure):
+        _fields_ = [("fmtid", ct.c_ubyte * 16), ("pid", ct.c_ulong)]
+
+    class StringVariant(ct.Structure):
+        # PROPVARIANT para VT_LPWSTR o VT_EMPTY.
+        _fields_ = [("vt", ct.c_ushort), ("reserved", ct.c_ushort * 3),
+                    ("value", ct.c_wchar_p), ("padding", ct.c_void_p)]
+
+    iid = UUID("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99").bytes_le
+    fmt = UUID("9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3").bytes_le
+    store = ct.c_void_p()
+    shell = ct.windll.shell32
+    if shell.SHGetPropertyStoreForWindow(hwnd, iid, ct.byref(store)) != 0:
+        return False
+    table = ct.cast(store, ct.POINTER(ct.POINTER(ct.c_void_p))).contents
+    release = ct.WINFUNCTYPE(ct.c_ulong, ct.c_void_p)(table[2])
+    try:
+        set_value = ct.WINFUNCTYPE(ct.c_long, ct.c_void_p, ct.POINTER(PropertyKey),
+                                   ct.POINTER(StringVariant))(table[6])
+        exe = Path(sys.executable).with_name("pythonw.exe")
+        if not exe.exists():
+            exe = Path(sys.executable)
+        # Configurar el identificador al final, cuando ya están los datos del acceso.
+        properties = {
+            2: f'"{exe}" "{Path(__file__).resolve()}"',
+            3: str(IMAGES_DIR / "MedCheck.ico") + ",0",
+            4: "MedCheck",
+            5: WINDOWS_APP_ID,
+        }
+        for pid, text in properties.items():
+            key = PropertyKey((ct.c_ubyte * 16).from_buffer_copy(fmt), pid)
+            value = StringVariant()
+            if not clear:
+                value.vt, value.value = 31, text
+            if set_value(store, ct.byref(key), ct.byref(value)) != 0:
+                return False
+        return True
+    finally:
+        release(store)
+
+
+class MedCheck(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.icon_handles = []
+        self.title("MedCheck · Medicina Udelar")
+        self.configure(bg=BG)
+        self.geometry(f"{min(1190, self.winfo_screenwidth()-30)}x{min(810, self.winfo_screenheight()-90)}")
+        self.minsize(950, 680)
+        self.protocol("WM_DELETE_WINDOW", self.close_app)
+        self.default_font = font.Font(family=FONT, size=11)
+        self.option_add("*Font", self.default_font)
+        self.font_normal = font.Font(family=FONT, size=11)
+        self.font_done = font.Font(family=FONT, size=11, overstrike=True)
+        self.rows = {}
+        self.year_counts = {}
+        self.goal_labels = []
+        self.store = ProgressStore()
+        self.store.conn.execute("CREATE TABLE IF NOT EXISTS complementarias (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, tipo TEXT NOT NULL, creditos INTEGER NOT NULL)")
+        self.store.conn.commit()
+        self.approved = self.store.load()
+        self.logo_image = None
+        try:
+            self.logo_image = tk.PhotoImage(file=str(IMAGES_DIR / "logo.png"))
+            self.iconphoto(True, self.logo_image)
+            if sys.platform == "win32":
+                self.iconbitmap(str(IMAGES_DIR / "MedCheck.ico"))
+        except tk.TclError:
+            pass
+        self.setup_scrollbar()
+        self.build_ui()
+        self.refresh()
+
+    @staticmethod
+    def label(parent, text="", *, bg=BG, fg=INK, size=11, weight="normal", **kwargs):
+        return tk.Label(parent, text=text, bg=bg, fg=fg, font=(FONT, size, weight), **kwargs)
+
+    def setup_scrollbar(self):
+        # Las puntas permanecen fijas al estirar el centro de cada imagen.
+        self.scroll_images = [
+            tk.PhotoImage(master=self, file=str(IMAGES_DIR / f"barra_{name}.png"))
+            for name in ("riel", "control", "activo")
+        ]
+        track, thumb, hover = self.scroll_images
+        style = ttk.Style(self)
+        style.element_create("Facu.trough", "image", track, border=(0, 7), padding=0)
+        style.element_create("Facu.thumb", "image", thumb, ("pressed", hover),
+                             ("active", hover), border=(0, 7), padding=0)
+        style.layout("Facu.Vertical.TScrollbar", [
+            ("Facu.trough", {"sticky": "nswe", "children": [
+                ("Facu.thumb", {"sticky": "nswe", "unit": 1})
+            ]})
+        ])
+
+    def setup_titlebar(self, header):
+        import ctypes as ct
+        from ctypes import wintypes as wt
+        self.user32 = ct.windll.user32
+        u = self.user32
+        u.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+        u.GetAncestor.restype = wt.HWND
+        u.GetWindowLongW.argtypes = [wt.HWND, ct.c_int]
+        u.SetWindowLongW.argtypes = [wt.HWND, ct.c_int, ct.c_long]
+        u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT]
+        u.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        self.drag_start = None
+        self.zoomed = False
+        self.controls = {}
+
+        def start(event):
+            self.drag_start = event.x_root, event.y_root
+
+        def drag(event):
+            if self.drag_start is None:
+                return
+            x, y = self.drag_start
+            if abs(x-event.x_root) + abs(y-event.y_root) < 4:
+                return
+            self.drag_start = None
+            u.ReleaseCapture()
+            pos = (event.x_root & 0xffff) | ((event.y_root & 0xffff) << 16)
+            u.PostMessageW(self.native_hwnd(), 0xA1, 2, pos)
+
+        def bind_drag(widget):
+            widget.bind("<Button-1>", start)
+            widget.bind("<B1-Motion>", drag)
+            widget.bind("<ButtonRelease-1>", lambda e: setattr(self, "drag_start", None))
+            widget.bind("<Double-Button-1>", self.toggle_window)
+            for child in widget.winfo_children():
+                bind_drag(child)
+
+        bind_drag(header)
+        for name, command in (("cerrar", self.close_app), ("maximizar", self.toggle_window),
+                              ("minimizar", self.iconify)):
+            button = tk.Canvas(header, width=42, height=34, bg=BG, bd=0,
+                               highlightthickness=0, takefocus=True, cursor="hand2")
+            button.pack(side="right", padx=2)
+            self.controls[name] = button
+            button.bind("<Enter>", lambda e, n=name: self.paint_control(n, True))
+            button.bind("<Leave>", lambda e, n=name: self.paint_control(n))
+            button.bind("<FocusIn>", lambda e, n=name: self.paint_control(n, True))
+            button.bind("<FocusOut>", lambda e, n=name: self.paint_control(n))
+            button.bind("<ButtonRelease-1>", lambda e, cmd=command: cmd() if 0 <= e.x < 42 and 0 <= e.y < 34 else None)
+            for key in ("<Return>", "<space>"):
+                button.bind(key, lambda e, cmd=command: cmd())
+            self.paint_control(name)
+        self.bind("<Map>", self.apply_frame, add="+")
+        self.bind("<Configure>", self.sync_window, add="+")
+        self.after_idle(self.apply_frame)
+        self.after(150, self.apply_frame)
+
+    def native_hwnd(self):
+        return self.user32.GetAncestor(self.winfo_id(), 2) or int(self.frame(), 0)
+
+    def apply_frame(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        hwnd = self.native_hwnd()
+        style = self.user32.GetWindowLongW(hwnd, -16)
+        # Conservar el marco de redimensionamiento nativo con composición DWM.
+        import ctypes as ct
+        try:
+            dwm = ct.windll.dwmapi
+            policy = ct.c_int(2)  # DWMNCRP_ENABLED
+            dwm.DwmSetWindowAttribute(ct.c_void_p(hwnd), 2, ct.byref(policy), ct.sizeof(policy))
+            dark = ct.c_int(1)
+            for attr in (19, 20):
+                dwm.DwmSetWindowAttribute(ct.c_void_p(hwnd), attr, ct.byref(dark), ct.sizeof(dark))
+            border = ct.c_uint(0xFFFFFFFE)
+            dwm.DwmSetWindowAttribute(ct.c_void_p(hwnd), 34, ct.byref(border), ct.sizeof(border))
+            caption = ct.c_uint(0x00302D38)
+            dwm.DwmSetWindowAttribute(ct.c_void_p(hwnd), 35, ct.byref(caption), ct.sizeof(caption))
+        except (AttributeError, OSError):
+            pass
+        # Eliminar también WS_THICKFRAME: evita el marco claro residual.
+        mask = 0x00C00000 | 0x00040000
+        if style & mask:
+            self.user32.SetWindowLongW(hwnd, -16, style & ~mask)
+        self.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x237)
+
+    def toggle_window(self, event=None):
+        self.drag_start = None
+        self.state("normal" if self.state() == "zoomed" else "zoomed")
+        self.after_idle(self.apply_frame)
+        return "break"
+
+    def sync_window(self, event):
+        if event.widget is self:
+            zoomed = self.state() == "zoomed"
+            if zoomed != self.zoomed:
+                self.zoomed = zoomed
+                self.paint_control("maximizar")
+                self.after_idle(self.apply_frame)
+
+    def paint_control(self, name, hover=False):
+        c = self.controls[name]
+        c.delete("all")
+        color = BG
+        c.configure(bg=BG)
+        fg = (ROSE if name == "cerrar" else ORANGE) if hover else MUTED
+        if name == "minimizar":
+            c.create_line(15, 17, 27, 17, fill=fg, width=2)
+        elif name == "cerrar":
+            c.create_line(15, 11, 27, 23, fill=fg, width=2)
+            c.create_line(27, 11, 15, 23, fill=fg, width=2)
+        elif self.zoomed:
+            c.create_rectangle(18, 10, 28, 20, outline=fg, width=1)
+            c.create_rectangle(14, 14, 24, 24, outline=fg, fill=color, width=1)
+        else:
+            c.create_rectangle(15, 11, 27, 23, outline=fg, width=1)
+
+    def build_ui(self):
+        header = tk.Frame(self, bg=BG, padx=26, pady=17)
+        header.pack(fill="x")
+        if self.logo_image:
+            self.header_logo = self.logo_image.subsample(2, 2)
+            tk.Label(header, image=self.header_logo, bg=BG).pack(side="left", padx=(0, 12))
+        else:
+            self.label(header, "✓", bg=WINE, fg=ORANGE, size=24, weight="bold", width=2).pack(side="left", padx=(0, 12))
+        brand = tk.Frame(header, bg=BG)
+        brand.pack(side="left")
+        self.label(brand, "MedCheck", fg=INK, size=23, weight="bold", anchor="w").pack(anchor="w")
+        self.label(brand, "Medicina · Universidad de la República", fg=MUTED, size=10).pack(anchor="w")
+        if sys.platform == "win32":
+            self.setup_titlebar(header)
+        self.label(header, "Previaturas · 2026", fg=MUTED, size=10).pack(side="right", padx=16)
+        tk.Frame(self, bg=LINE, height=1).pack(fill="x")
+
+        body = tk.Frame(self, bg=BG, padx=26, pady=19)
+        body.pack(fill="both", expand=True)
+        body.grid_columnconfigure(0, weight=1, minsize=545)
+        body.grid_columnconfigure(1, weight=0, minsize=332)
+        body.grid_rowconfigure(0, weight=1)
+        left = tk.Frame(body, bg=BG)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 21))
+        title_line = tk.Frame(left, bg=BG)
+        title_line.pack(fill="x")
+        self.label(title_line, "Plan de estudios", fg=INK, size=17, weight="bold").pack(side="left")
+        self.subject_count = self.label(title_line, fg=MUTED, size=10)
+        self.subject_count.pack(side="right")
+        legend = tk.Frame(left, bg=BG)
+        legend.pack(fill="x", pady=(8, 11))
+        for text, color in (("✓  Aprobada", ORANGE), ("○  Habilitada", INK), ("🔒  Bloqueada", LOCK_TEXT)):
+            self.label(legend, text, fg=color, size=10).pack(side="left", padx=(0, 16))
+
+        scroll = tk.Frame(left, bg=BG)
+        scroll.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(scroll, bg=BG, highlightthickness=0, bd=0)
+        bar = ttk.Scrollbar(scroll, style="Facu.Vertical.TScrollbar", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.course_frame = tk.Frame(self.canvas, bg=BG)
+        self.course_window = self.canvas.create_window((0, 0), window=self.course_frame, anchor="nw")
+        self.course_frame.bind("<Configure>", lambda _: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", self.resize_courses)
+        self.bind_all("<MouseWheel>", self.on_wheel)
+        self.bind_all("<Button-4>", self.on_wheel)
+        self.bind_all("<Button-5>", self.on_wheel)
+        self.build_course_list()
+
+        right = tk.Frame(body, bg=BG, width=332)
+        right.grid(row=0, column=1, sticky="new")
+        right.pack_propagate(False)
+        right.configure(height=620)
+        self.label(right, "Mi progreso", fg=INK, size=17, weight="bold").pack(anchor="w", pady=(0, 13))
+        card = tk.Frame(right, bg=SURFACE, highlightthickness=1, highlightbackground=LINE, padx=17, pady=17)
+        card.pack(fill="x")
+        self.label(card, "Créditos obligatorios", bg=SURFACE, fg=MUTED, size=10).pack(anchor="w")
+        numbers = tk.Frame(card, bg=SURFACE)
+        numbers.pack(fill="x", pady=(4, 2))
+        self.credits_label = self.label(numbers, bg=SURFACE, fg=ORANGE, size=23, weight="bold")
+        self.credits_label.pack(side="left")
+        self.percent_label = self.label(numbers, bg=SURFACE, fg=MUTED, size=13, weight="bold")
+        self.percent_label.pack(side="right")
+        self.progress = tk.Canvas(card, bg=SURFACE, height=73, highlightthickness=0, bd=0)
+        self.progress.pack(fill="x", pady=(9, 7))
+        self.progress.bind("<Configure>", lambda _: self.draw_progress())
+        tk.Frame(card, height=1, bg=LINE).pack(fill="x", pady=(0, 4))
+        for i, (_, long_name, required_ids) in enumerate(MILESTONES):
+            item = tk.Frame(card, bg=SURFACE)
+            item.pack(fill="x", pady=(12, 6))
+            self.label(item, long_name, bg=SURFACE, fg=INK, size=11, weight="bold", anchor="w").pack(fill="x")
+            label = self.label(item, bg=SURFACE, fg=MUTED, size=10, anchor="w", justify="left", wraplength=270)
+            label.pack(fill="x", pady=(3, 0))
+            self.goal_labels.append(label)
+            if i < len(MILESTONES) - 1:
+                tk.Frame(card, bg=LINE, height=1).pack(fill="x", pady=(4, 0))
+        self.saved_label = self.label(right, "✓  Progreso guardado en esta computadora", fg=MUTED, size=9, wraplength=315, justify="left")
+        self.saved_label.pack(anchor="w", pady=(8, 0))
+        self.extra_summary = self.label(right, fg=ORANGE, size=10, anchor="w")
+        self.extra_summary.pack(fill="x", pady=(8, 2))
+        tk.Button(right, text="Optativas y electivas", command=self.show_extras, bg=BURGUNDY,
+                  fg=WHITE, activebackground=WINE, activeforeground=WHITE, relief="flat", cursor="hand2").pack(fill="x")
+
+        footer = tk.Frame(self, bg=BG, padx=26, pady=12)
+        tk.Frame(self, bg=LINE, height=1).pack(fill="x")
+        footer.pack(side="bottom", fill="x", before=body)
+        self.label(footer, "– by Provi –", fg=MUTED, size=9).pack(side="left")
+        for text, command in (("Actualizaciones", self.show_updates), ("ⓘ  Información", self.show_info)):
+            RoundedButton(footer, command, compact=True).style(
+                text, SURFACE, ORANGE, LINE, INK).pack(side="right", padx=3)
+
+    def build_course_list(self):
+        previous_year, previous_term = None, None
+        year_names = {1: "1.er año", 2: "2.º año", 3: "3.er año", 4: "4.º año",
+                      5: "5.º año", 6: "6.º año", 7: "7.º año"}
+        for subject in SUBJECTS:
+            if subject.year != previous_year:
+                heading = tk.Frame(self.course_frame, bg=BG, padx=12, pady=8)
+                heading.pack(fill="x", padx=(0, 8), pady=(9 if previous_year else 0, 3))
+                self.label(heading, year_names[subject.year], bg=BG, fg=ORANGE, size=12, weight="bold").pack(side="left")
+                count = self.label(heading, bg=BG, fg=ORANGE, size=10)
+                count.pack(side="right")
+                self.year_counts[subject.year] = count
+                previous_year, previous_term = subject.year, None
+            if subject.term != previous_term:
+                self.label(self.course_frame, subject.term, fg=MUTED, size=10, weight="bold", anchor="w").pack(fill="x", padx=10, pady=(9, 4))
+                previous_term = subject.term
+            frame = tk.Frame(self.course_frame, bg=SURFACE, highlightthickness=1, highlightbackground=LINE, padx=12, pady=9)
+            frame.pack(fill="x", padx=(0, 8), pady=3)
+            frame.grid_columnconfigure(0, weight=1)
+            name_label = tk.Label(frame, text=subject.name, font=self.font_normal, anchor="w", justify="left", bg=SURFACE, fg=INK, wraplength=420)
+            name_label.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+            detail_label = self.label(frame, bg=SURFACE, fg=MUTED, size=9, anchor="w")
+            detail_label.grid(row=1, column=0, sticky="ew", pady=(3, 0))
+            button = RoundedButton(frame, lambda sid=subject.id: self.toggle(sid))
+            button.grid(row=0, column=1, rowspan=2, sticky="e")
+            self.rows[subject.id] = (frame, name_label, detail_label, button)
+
+    def resize_courses(self, event):
+        self.canvas.itemconfigure(self.course_window, width=event.width)
+        for _, label, _, _ in self.rows.values():
+            label.configure(wraplength=max(160, event.width - 180))
+
+    def on_wheel(self, event):
+        # Solo desplazar el listado cuando el cursor está sobre esa sección.
+        widget = self.winfo_containing(self.winfo_pointerx(), self.winfo_pointery())
+        while widget is not None:
+            if widget == self.canvas.master:
+                if getattr(event, "num", None) == 4:
+                    amount = -1
+                elif getattr(event, "num", None) == 5:
+                    amount = 1
+                else:
+                    delta = event.delta
+                    amount = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+                self.canvas.yview_scroll(amount * 3, "units")
+                return "break"
+            widget = getattr(widget, "master", None)
+
+    def toggle(self, sid):
+        s = BY_ID[sid]
+        if sid in self.approved:
+            new, removed = undo_with_dependents(sid, self.approved)
+            related = sorted(removed - {sid})
+            if related:
+                names = "\n".join("• " + BY_ID[i].name for i in related)
+                if not messagebox.askyesno("Quitar aprobación",
+                        f"Al destachar {s.name}, también quedarán sin sus previaturas:\n\n{names}\n\n"
+                        "¿Querés destachar todas estas materias? Podés cancelar.", parent=self):
+                    return
+        elif not eligible(s, self.approved):
+            self.show_requirements(s)
+            return
+        else:
+            new = self.approved | {sid}
+        try:
+            self.store.save(new)
+        except (sqlite3.Error, OSError) as exc:
+            messagebox.showerror("No se pudo guardar", f"No se modificó tu progreso.\n\n{exc}", parent=self)
+            return
+        self.approved = new
+        self.refresh()
+
+    def refresh(self):
+        credits = credit_sum(self.approved)
+        self.credits_label.configure(text=f"{credits} / {TOTAL_CREDITS}")
+        self.percent_label.configure(text=f"{credits / TOTAL_CREDITS:.1%}".replace(".", ","))
+        self.subject_count.configure(text=f"{len(self.approved)} de {len(SUBJECTS)} aprobadas")
+        for s in SUBJECTS:
+            frame, name, detail, button = self.rows[s.id]
+            done = s.id in self.approved
+            locked = not done and not eligible(s, self.approved)
+            background = SOFT if done else LOCKED if locked else SURFACE
+            foreground = LOCK_TEXT if locked else MUTED if done else INK
+            status = "Aprobada" if done else "Bloqueada" if locked else "Habilitada"
+            frame.configure(bg=background)
+            name.configure(bg=background, fg=foreground, font=self.font_done if done else self.font_normal)
+            detail.configure(bg=background, text=f"{s.credits} créditos  ·  {status}", fg=foreground)
+            if done:
+                button.style(text="✓ Aprobada", bg=BURGUNDY, fg=WHITE, activebackground=WINE, activeforeground=WHITE)
+            elif locked:
+                button.style(text="🔒 Previaturas", bg=BG, fg=LOCK_TEXT, activebackground=LINE, activeforeground=INK)
+            else:
+                button.style(text="○ Aprobar", bg=CORAL, fg=WINE, activebackground=ORANGE, activeforeground=WINE)
+        for year, label in self.year_counts.items():
+            ids = {s.id for s in SUBJECTS if s.year == year}
+            label.configure(text=f"{len(ids & self.approved)}/{len(ids)}   ·   {credit_sum(ids & self.approved)}/{credit_sum(ids)} cr.")
+        for (_, _, required_ids), label in zip(MILESTONES, self.goal_labels):
+            remaining = required_ids - self.approved
+            if remaining:
+                label.configure(text=f"Faltan {credit_sum(remaining)} créditos · {len(remaining)} materias" if len(remaining) != 1
+                                else f"Faltan {credit_sum(remaining)} créditos · 1 materia", fg=MUTED)
+            else:
+                label.configure(text="✓ Objetivo alcanzado", fg=ORANGE)
+        o, e = self.extra_totals()
+        missing = max(60-o-e, max(0,15-o)+max(0,10-e), 0)
+        self.extra_summary.configure(text=f"Optativas y electivas: {o+e}/60 cr.")
+        if missing:
+            self.goal_labels[-1].configure(text=f"Faltan {credit_sum(ALL_IDS-self.approved)} cr. obligatorios y {missing} complementarios", fg=MUTED)
+        self.draw_progress()
+
+    def extra_totals(self):
+        totals = dict(self.store.conn.execute("SELECT tipo, SUM(creditos) FROM complementarias GROUP BY tipo"))
+        return totals.get("Optativa", 0), totals.get("Electiva", 0)
+
+    def show_extras(self):
+        if getattr(self, "extras_overlay", None) is not None:
+            return
+        previous = self.focus_get()
+        overlay = tk.Frame(self, bg="#292124", takefocus=True)
+        self.extras_overlay = overlay
+        overlay.place(relwidth=1, relheight=1)
+        overlay.lift()
+        body = tk.Frame(overlay, bg=SURFACE, padx=24, pady=20,
+                        highlightthickness=1, highlightbackground=LINE)
+        body.place(relx=.5, rely=.5, anchor="center", width=650)
+        def close(event=None):
+            overlay.grab_release()
+            overlay.destroy()
+            self.extras_overlay = None
+            if previous and previous.winfo_exists():
+                previous.focus_set()
+        overlay.bind("<Escape>", close)
+        self.label(body, "Optativas y electivas", bg=SURFACE, size=19, weight="bold").pack(anchor="w")
+        summary = self.label(body, bg=SURFACE, fg=ORANGE, justify="left", anchor="w")
+        summary.pack(fill="x", pady=10)
+        style = ttk.Style(self)
+        style.configure("Extras.Treeview", background=BG, fieldbackground=BG, foreground=INK, rowheight=25)
+        style.configure("Extras.Treeview.Heading", background=SURFACE, foreground=INK)
+        tree = ttk.Treeview(body, columns=("nombre", "tipo", "creditos"), show="headings", height=5, style="Extras.Treeview")
+        for key, title, width in (("nombre","Materia",300),("tipo","Tipo",100),("creditos","Créditos",80)):
+            tree.heading(key, text=title)
+            tree.column(key, width=width, anchor="w")
+        tree.pack(fill="x")
+        name = tk.StringVar(); kind = tk.StringVar(value="Optativa"); credits = tk.StringVar()
+        self.label(body, "Agregar materia", bg=SURFACE, size=13, weight="bold").pack(anchor="w", pady=(16,6))
+        form = tk.Frame(body,bg=SURFACE); form.pack(fill="x")
+        entries = []
+        for title, var in (("Materia",name),("Tipo",kind),("Créditos",credits)):
+            cell=tk.Frame(form,bg=SURFACE); cell.pack(side="left",fill="x",expand=title=="Materia",padx=3)
+            self.label(cell,title,bg=SURFACE,size=9).pack(anchor="w")
+            if title == "Tipo":
+                widget=ttk.Combobox(cell,textvariable=var,values=("Optativa","Electiva"),state="readonly",width=10)
+            else:
+                widget=tk.Entry(cell,textvariable=var,width=8 if title=="Créditos" else 24,bg=BG,fg=INK,insertbackground=INK,relief="flat",highlightthickness=1,highlightbackground=LINE,highlightcolor=CORAL)
+            widget.pack(fill="x",ipady=5); entries.append(widget)
+        error=self.label(body,bg=SURFACE,fg=CORAL,size=9,anchor="w"); error.pack(fill="x",pady=5)
+        def reload():
+            tree.delete(*tree.get_children())
+            for i,n,t,c in self.store.conn.execute("SELECT id,nombre,tipo,creditos FROM complementarias ORDER BY id"):
+                tree.insert("", "end", iid=str(i), values=(n,t,c))
+            o,e=self.extra_totals(); missing=max(60-o-e,max(0,15-o)+max(0,10-e),0)
+            summary.configure(text=f"Total: {o+e}/60 créditos · Optativas: {o}/15 · Electivas: {e}/10\n" + (f"Faltan al menos {missing} créditos" if missing else "✓ Requisitos cumplidos"))
+            self.refresh()
+        def add(event=None):
+            try:
+                c=int(credits.get())
+                if c<=0 or not name.get().strip(): raise ValueError()
+            except ValueError:
+                error.configure(text="Ingresá una materia y créditos enteros positivos."); return
+            try:
+                with self.store.conn:
+                    self.store.conn.execute("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)",(name.get().strip(),kind.get(),c))
+            except sqlite3.Error:
+                error.configure(text="No se pudo guardar la materia."); return
+            name.set(""); credits.set(""); error.configure(text=""); reload(); entries[0].focus_set()
+        def remove():
+            selected=tree.selection()
+            if selected and messagebox.askyesno("Eliminar","¿Eliminar la materia seleccionada?",parent=self):
+                with self.store.conn:
+                    self.store.conn.executemany("DELETE FROM complementarias WHERE id=?",[(int(i),) for i in selected])
+                reload()
+        actions=tk.Frame(body,bg=SURFACE); actions.pack(fill="x",pady=(5,0))
+        for title,cmd,bg,fg in (("Guardar materia",add,CORAL,WINE),("Eliminar seleccionada",remove,BURGUNDY,WHITE),("Cerrar",close,BG,INK)):
+            tk.Button(actions,text=title,command=cmd,bg=bg,fg=fg,activebackground=LINE,activeforeground=INK,relief="flat",padx=10,pady=6,cursor="hand2").pack(side="left",padx=3)
+        for widget in entries:
+            widget.bind("<Escape>",close)
+        entries[0].bind("<Return>",add); entries[2].bind("<Return>",add)
+        reload()
+        overlay.grab_set(); entries[0].focus_set()
+
+    def draw_progress(self):
+        c = self.progress
+        c.delete("all")
+        width = c.winfo_width()
+        if width < 30:
+            return
+        left, right = 5, width - 5
+        def x(credits):
+            return left + (right - left) * credits / TOTAL_CREDITS
+        c.create_rectangle(left, 13, right, 25, fill=LINE, outline="")
+        earned = credit_sum(self.approved)
+        if earned:
+            c.create_rectangle(left, 13, x(earned), 25, fill=CORAL, outline="")
+        for short, _, required in MILESTONES:
+            threshold = credit_sum(required)
+            pos = x(threshold)
+            anchor = "e" if threshold == TOTAL_CREDITS else "center"
+            label_x = pos - 7 if short == "Internado" else pos
+            c.create_line(pos, 6, pos, 32, fill=CORAL, width=1)
+            c.create_oval(pos-3, 16, pos+3, 22, fill=CORAL, outline=WHITE)
+            c.create_text(label_x, 42, text=short, anchor=anchor, fill=INK, font=(FONT, 9, "bold"))
+            c.create_text(label_x, 57, text=f"{threshold} cr.", anchor=anchor, fill=MUTED, font=(FONT, 8))
+        c.create_text(left, 42, text="0", anchor="w", fill=MUTED, font=(FONT, 8))
+
+    def dialog(self, title, subtitle, paragraphs, max_height=520):
+        window = tk.Toplevel(self)
+        window.title(title + " · MedCheck")
+        window.configure(bg=BG)
+        window.transient(self)
+        window.geometry(f"540x{max_height}")
+        window.minsize(420, 260)
+        window.grab_set()
+        body = tk.Frame(window, bg=BG, padx=24, pady=18)
+        body.pack(fill="both", expand=True)
+        self.label(body, title, fg=INK, size=17, weight="bold", anchor="w").pack(fill="x")
+        self.label(body, subtitle, fg=MUTED, size=10, anchor="w", justify="left", wraplength=470).pack(fill="x", pady=(6, 12))
+        text_frame = tk.Frame(body, bg=BG)
+        text_frame.pack(fill="both", expand=True)
+        text = tk.Text(text_frame, wrap="word", bg=SURFACE, fg=INK, relief="flat", highlightthickness=1,
+                       highlightbackground=LINE, font=(FONT, 11), padx=12, pady=12, spacing3=6)
+        scroll = ttk.Scrollbar(text_frame, style="Facu.Vertical.TScrollbar", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.insert("1.0", "\n\n".join(paragraphs))
+        text.configure(state="disabled")
+        RoundedButton(body, window.destroy).style(
+            "Cerrar", BURGUNDY, WHITE, WINE, WHITE).pack(anchor="e", pady=(13, 0))
+        window.bind("<Escape>", lambda _: window.destroy())
+        return window
+
+    def show_requirements(self, subject):
+        requirements, alternatives = missing_requirements(subject, self.approved)
+        paragraphs = []
+        if requirements:
+            paragraphs.append("Materias obligatorias pendientes:\n" + "\n".join("• " + BY_ID[i].name for i in requirements))
+        if alternatives:
+            paragraphs.append("Además, necesitás aprobar al menos una de estas materias:\n" +
+                              "\n".join("• " + BY_ID[i].name for i in alternatives))
+        if subject.note:
+            paragraphs.append("Nota del plan: " + subject.note)
+        self.dialog("Previaturas", subject.name, paragraphs, 460)
+
+    def show_info(self):
+        self.dialog("Información", f"MedCheck · Versión {VERSION}", [
+            "Una aplicación personal creada para llevar un registro del avance en la carrera de Medicina de la Udelar. – by Provi –",
+            "Aprobá una materia con su botón. Las materias bloqueadas muestran sus previaturas al tocarlas. "
+            "Si destachás una materia de la que dependen otras aprobaciones, la app te pide confirmación antes de quitarlas.",
+            "Tu progreso se guarda automáticamente y sin conexión en el archivo progreso.sqlite3, dentro de la carpeta MedCheck. "
+            "Para hacer una copia de seguridad, cerrá la aplicación y copiá ese archivo. No se envían datos a internet.",
+            "Fuente oficial de las 25 unidades curriculares (2026)\n"
+            "https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas",
+            "La barra principal muestra las 25 materias obligatorias. Las optativas y electivas se registran por separado según Exp. Nº 071700-000890-13. No se incluyen equivalencias de planes anteriores. Consultá con Bedelía para confirmar tu habilitación.",
+            "Sin fines de lucro. Código editable en Visual Studio Code."
+        ])
+
+    def show_updates(self):
+        self.dialog("Actualizaciones", "Historial de versiones", [
+            f"Versión {VERSION} · {RELEASE_DATE}\nPopup integrado para registrar optativas y electivas, sin ventana adicional.",
+            "Versión 1.7.0 · 28/12/2026\nRegistro de optativas y electivas con control de mínimos y guardado local.",
+            "Versión 1.6.3 · 28/12/2026\nEliminación del marco exterior claro de Windows.",
+            "Versión 1.6.2 · 28/12/2026\nControles sin recuadros y ajuste del borde superior de Windows.",
+            "Versión 1.6.1 · 28/12/2026\n"
+            "Cabecera oscura integrada, controles dibujados y corrección del marco nativo de Windows.",
+            "Versión 1.6.0 · 28/12/2026\n"
+            "Cabecera integrada con controles propios para minimizar, maximizar, restaurar y cerrar.",
+            "Versión 1.5.1 · 28/12/2026\n"
+            "Al anclar MedCheck, Windows recibe el nombre, el icono y la ruta de la aplicación.",
+            "Versión 1.5.0 · 28/12/2026\n"
+            "Barra de desplazamiento oscura con control redondeado y resaltado coral.",
+            "Versión 1.4.3 · 28/12/2026\n"
+            "Icono de Windows con mayor contraste y trazos adaptados a tamaños pequeños.",
+            "Versión 1.4.2 · 28/12/2026\n"
+            "Icono de MedCheck en Windows para la ventana, la barra de tareas y el acceso directo.",
+            "Versión 1.4.1 · 28/12/2026\n"
+            "El logo y los botones se cargan desde la carpeta imagenes.",
+            "Versión 1.4.0 · 28/12/2026\n"
+            "Botones con imágenes PNG integradas y texto adaptable a la escala de Windows.",
+            "Versión 1.3.1 · 28/12/2026\n"
+            "Suavizado de los bordes redondeados de los botones.",
+            "Versión 1.3.0 · 28/12/2026\n"
+            "Tipografía Bahnschrift y botones redondeados con foco visible para el teclado.",
+            "Versión 1.2.0 · 28/12/2026\n"
+            "Fondo oscuro de la paleta original y tarjetas de menor contraste. Acentos coral para el progreso y las acciones.",
+            "Versión 1.1.2 · 28/12/2026\n"
+            "Fondo vino de la paleta original, paneles rosados y texto claro sobre el fondo oscuro.",
+            "Versión 1.1.1 · 28/12/2026\n"
+            "Fondo gris cálido y paneles menos brillantes. Mejor contraste en las materias bloqueadas.",
+            "Versión 1.1.0 · 28/12/2026\n"
+            "Actualizamos materias y créditos según Bedelía 2026. Corregimos las previas de Metodología Científica 1 y de Ginecología y Neonatología. Se conservan las aprobaciones guardadas.",
+            "Versión 1.0.0 · 28/12/2026\nPrimera versión.",
+            "• Plan completo de Medicina, organizado por año y semestre.\n"
+            "• Estados de materias: aprobada, habilitada y bloqueada.\n"
+            "• Previaturas consultables y desbloqueo automático.\n"
+            "• Barra única de créditos con tres puntos de referencia.\n"
+            "• Guardado local automático mediante SQLite.\n"
+            "• Diseño claro y logo integrado en un único archivo Python."
+        ], 460)
+
+    def set_windows_icons(self):
+        # Tk puede asignar el mismo tamaño a ambos iconos de la ventana.
+        import ctypes as ct
+        user = ct.windll.user32
+        user.LoadImageW.restype = ct.c_void_p
+        hwnd = ct.c_void_p(int(self.frame(), 0))
+        windows_taskbar(hwnd)
+        path = str(IMAGES_DIR / "MedCheck.ico")
+        for role, metric in ((0, 49), (1, 11)):  # SM_CXSMICON, SM_CXICON
+            size = user.GetSystemMetrics(metric)
+            icon = user.LoadImageW(None, path, 1, size, size, 0x10)
+            if icon:
+                handle = ct.c_void_p(icon)
+                user.SendMessageW(hwnd, 0x80, role, handle)  # WM_SETICON
+                self.icon_handles.append(handle)
+
+    def close_app(self):
+        if sys.platform == "win32":
+            import ctypes
+            windows_taskbar(ctypes.c_void_p(int(self.frame(), 0)), clear=True)
+        self.store.close()
+        self.destroy()
+        if self.icon_handles:
+            import ctypes
+            for handle in self.icon_handles:
+                ctypes.windll.user32.DestroyIcon(handle)
+
+
+def main():
+    if sys.platform == "win32":
+        import ctypes
+        # Identidad propia para que Windows no agrupe la ventana con Python.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID)
+    try:
+        app = MedCheck()
+    except (sqlite3.Error, OSError) as exc:
+        messagebox.showerror("MedCheck", f"No se pudo abrir el progreso local. No se borraron datos.\n\n{exc}")
+        return 1
+    if sys.platform == "win32":
+        app.after_idle(app.set_windows_icons)
+    app.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
