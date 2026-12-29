@@ -1,4 +1,4 @@
-# 🫀 MedCheck
+# <img src="imagenes/icon-192.png" alt="Logo de MedCheck" width="32" height="32"> MedCheck
 
 **Tu progreso en Medicina, en un solo lugar.**
 
