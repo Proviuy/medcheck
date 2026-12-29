@@ -4,7 +4,7 @@
 
 MedCheck es una aplicación gratuita y sin fines de lucro para estudiantes de Medicina de la Universidad de la República (Uruguay).
 
-🌐 **[Abrir MedCheck](https://proviuy.github.io/medcheck/)**
+### 🌐 [Abrir MedCheck](https://proviuy.github.io/medcheck/)
 
 ## 📝 ¿Qué podés hacer?
 
