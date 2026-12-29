@@ -25,7 +25,7 @@
       <div id="subjects"></div>
     </section>
     <aside class="sidebar">
-      <h2>Mi progreso</h2>
+      <div class="progress-heading"><h2>Mi progreso</h2><button type="button" class="info-icon" id="progress-info" aria-label="Información sobre los créditos de la carrera" title="Información sobre los créditos">i</button></div>
       <section class="card progress-card">
         <p class="muted">Créditos totales</p>
         <div class="numbers"><strong id="credits">0 / 801</strong><span id="percent">0 %</span></div>
@@ -43,9 +43,14 @@
   </main>
   <footer><span>– by Provi –</span><div><button class="secondary" id="information">ⓘ Información</button><button class="secondary" id="updates">Actualizaciones</button></div></footer>
   <dialog id="popup" aria-labelledby="popup-title">
-    <div class="modal-heading"><h2 id="popup-title"></h2><button class="close" id="close-popup" aria-label="Cerrar">×</button></div>
+    <div class="modal-heading"><div class="modal-title-group"><h2 id="popup-title"></h2><button type="button" class="info-icon" id="extras-info" aria-label="Ver resolución sobre optativas y electivas" title="Ver resolución" hidden>i</button></div><button class="close" id="close-popup" aria-label="Cerrar">×</button></div>
     <p id="popup-subtitle" class="muted"></p>
     <div id="popup-content"></div>
+  </dialog>
+  <dialog id="resolution-popup" aria-labelledby="resolution-title">
+    <div class="modal-heading"><h2 id="resolution-title">Resolución del Consejo</h2><button class="close" id="close-resolution" aria-label="Cerrar resolución">×</button></div>
+    <div class="copy resolution-copy"><p>(Exp. Nº 071700-000890-13) - Visto la propuesta elevada por la Subcomisión de materias electivas/optativas de la CNPE, el Consejo resuelve aprobar que para obtener el Título de Doctor en Medicina, los estudiantes deben alcanzar un total de 60 créditos obtenidos en Materias Optativas y Electivas validadas por la Facultad de Medicina. Del total de 60 créditos, se requerirá obtener <strong class="minimum-highlight">un mínimo de 15 créditos en Materias Optativas</strong> y <strong class="minimum-highlight">un mínimo de 10 créditos en Materias Electivas</strong>.</p></div>
+    <div class="actions"><button type="button" class="secondary" id="back-to-extras">Volver a optativas y electivas</button></div>
   </dialog>
 </body>
 </html>

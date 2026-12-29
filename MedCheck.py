@@ -10,7 +10,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk, font
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -503,7 +503,10 @@ class MedCheck(tk.Tk):
         right.grid(row=0, column=1, sticky="nsew")
         right.pack_propagate(False)
         
-        self.label(right, "Mi progreso", fg=INK, size=17, weight="bold").pack(anchor="w", pady=(0, 13))
+        progress_header = tk.Frame(right, bg=BG)
+        progress_header.pack(fill="x", pady=(0,13))
+        self.label(progress_header, "Mi progreso", fg=INK, size=17, weight="bold").pack(side="left")
+        self.info_button(progress_header, self.show_progress_info).pack(side="left", padx=7)
         card = tk.Frame(right, bg=SURFACE, highlightthickness=1, highlightbackground=LINE, padx=17, pady=17)
         card.pack(fill="x")
         self.label(card, "Créditos totales", bg=SURFACE, fg=MUTED, size=10).pack(anchor="w")
@@ -691,6 +694,11 @@ class MedCheck(tk.Tk):
                          activebackground=LINE, activeforeground=INK,
                          relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, cursor="hand2")
 
+    def info_button(self, parent, command):
+        return tk.Button(parent, text="ⓘ", command=command, bg=parent["bg"], fg=ORANGE,
+                         activebackground=parent["bg"], activeforeground=CORAL, font=(FONT,12,"bold"),
+                         bd=0, relief="flat", highlightthickness=0, padx=2, pady=0, cursor="hand2")
+
     def dim_background(self):
         # Tk no permite desenfoque de un Frame; se oscurecen los widgets y se
         # cubren las superficies dibujadas con una trama, sin crear otra ventana.
@@ -732,6 +740,9 @@ class MedCheck(tk.Tk):
         self._dimmed_widgets.clear()
 
     def escape_popup(self, event=None):
+        if getattr(self, "_resolution_panel", None) is not None:
+            self.close_resolution()
+            return "break"
         if self.popup is not None:
             self.close_popup()
             return "break"
@@ -742,11 +753,12 @@ class MedCheck(tk.Tk):
         self.popup.grab_release()
         self.popup.destroy()
         self.popup = None
+        self._resolution_panel = None
         self.restore_background()
         self.refresh()
         self.focus_set()
 
-    def open_popup(self, title, subtitle="", width=620, height=480):
+    def open_popup(self, title, subtitle="", width=620, height=480, info=None):
         if self.popup is not None:
             self.close_popup()
         self.dim_background()
@@ -759,6 +771,8 @@ class MedCheck(tk.Tk):
         header = tk.Frame(outer,bg=SURFACE)
         header.pack(fill="x")
         self.label(header,title,bg=SURFACE,size=18,weight="bold").pack(side="left")
+        if info:
+            self.info_button(header, info).pack(side="left", padx=7)
         self.action(header,"✕",self.close_popup,BG,MUTED).pack(side="right")
         if subtitle:
             self.label(outer,subtitle,bg=SURFACE,fg=MUTED,size=10,justify="left",
@@ -770,7 +784,7 @@ class MedCheck(tk.Tk):
         return body
 
     def show_extras(self):
-        body = self.open_popup("Optativas y electivas", "Registrá las materias complementarias que ya aprobaste.", 700, 565)
+        body = self.open_popup("Optativas y electivas", "Registrá las materias complementarias que ya aprobaste.", 700, 565, info=self.show_extra_resolution)
         summary = tk.Frame(body,bg=BG,padx=12,pady=8)
         summary.pack(fill="x",pady=(0,10))
         totals = []
@@ -870,6 +884,59 @@ class MedCheck(tk.Tk):
             widget.bind("<Return>",lambda e: save())
         reload(); name_entry.focus_set()
 
+    def show_progress_info(self):
+        self.dialog("Créditos de la carrera", "Así se calcula tu progreso total.", [
+            "Materias obligatorias: 741 créditos\nOptativas y electivas: + 60 créditos\nTotal para el título: 801 créditos",
+            "Las 25 materias obligatorias del plan aportan 741 créditos. Para obtener el título, se requieren también 60 créditos en materias optativas y electivas validadas por la Facultad.",
+            "Dentro de esos 60 créditos, el mínimo es de 15 créditos en optativas y 10 créditos en electivas. Los restantes 35 se pueden distribuir entre ambas categorías."
+        ], 430)
+
+    def show_extra_resolution(self):
+        if self.popup is None or getattr(self, "_resolution_panel", None) is not None:
+            return
+        self._resolution_focus = self.focus_get()
+        panel = tk.Frame(self.popup,bg=SURFACE,padx=22,pady=18)
+        self._resolution_panel = panel
+        panel.place(relx=0,rely=0,relwidth=1,relheight=1)
+        panel.lift()
+        header = tk.Frame(panel,bg=SURFACE)
+        header.pack(fill="x",pady=(0,12))
+        self.label(header,"Resolución del Consejo",bg=SURFACE,size=18,weight="bold").pack(side="left")
+        self.action(header,"✕",self.close_resolution,BG,MUTED).pack(side="right")
+        self.action(panel,"Volver a optativas y electivas",self.close_resolution,BG,INK).pack(side="bottom",anchor="e",pady=(12,0))
+        frame=tk.Frame(panel,bg=BG)
+        frame.pack(fill="both",expand=True)
+        text=tk.Text(frame,wrap="word",bg=BG,fg=INK,relief="flat",highlightthickness=0,
+                     font=(FONT,11),padx=15,pady=14,spacing3=7)
+        scroll=ttk.Scrollbar(frame,style="Facu.Vertical.TScrollbar",command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        text.pack(side="left",fill="both",expand=True)
+        text.insert("1.0","(Exp. Nº 071700-000890-13) - Visto la propuesta elevada por la Subcomisión de materias electivas/optativas de la CNPE, el Consejo resuelve aprobar que para obtener el Título de Doctor en Medicina, los estudiantes deben alcanzar un total de 60 créditos obtenidos en Materias Optativas y Electivas validadas por la Facultad de Medicina. Del total de 60 créditos, se requerirá obtener un mínimo de 15 créditos en Materias Optativas y un mínimo de 10 créditos en Materias Electivas.")
+        text.tag_configure("minimum",foreground=ORANGE,underline=True,font=(FONT,11,"bold"))
+        for phrase in ("un mínimo de 15 créditos en Materias Optativas", "un mínimo de 10 créditos en Materias Electivas"):
+            start=text.search(phrase,"1.0",stopindex="end")
+            if start:
+                text.tag_add("minimum",start,f"{start}+{len(phrase)}c")
+        text.configure(state="disabled")
+        panel.grab_set()
+        text.focus_set()
+
+    def close_resolution(self):
+        panel=getattr(self,"_resolution_panel",None)
+        if panel is None:
+            return
+        panel.grab_release()
+        panel.destroy()
+        self._resolution_panel=None
+        if self.popup is not None:
+            self.popup.grab_set()
+            focus=getattr(self,"_resolution_focus",None)
+            if focus is not None and focus.winfo_exists():
+                focus.focus_set()
+            else:
+                self.popup.focus_set()
+
     def draw_progress(self):
         c = self.progress
         c.delete("all")
@@ -954,7 +1021,8 @@ class MedCheck(tk.Tk):
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nNombres completos de años y semestres.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nInformación sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.",
+            "Versión 1.8.1 · 28/12/2026\nNombres completos de años y semestres.",
             "Versión 1.8.0 · 28/12/2026\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
             "Versión 1.7.1 · 28/12/2026\nPopup integrado para registrar optativas y electivas.",
             "Versión 1.7.0 · 28/12/2026\nRegistro de optativas y electivas con control de mínimos y guardado local.",

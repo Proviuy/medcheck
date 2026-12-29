@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "1.8.1";
+const VERSION = "1.8.2";
 const KEY = "medcheck-progress-v1";
 const BY_ID = new Map(SUBJECTS.map(s => [s.id, s]));
 const sum = ids => [...ids].reduce((a,i)=>a+(BY_ID.get(i)?.credits||0),0);
@@ -62,7 +62,8 @@ function render(){
   $("subjects").innerHTML=html;
 }
 const dialog=$("popup");
-function openPopup(title,subtitle,content){
+function openPopup(title,subtitle,content,showInfo=false){
+  $("extras-info").hidden=!showInfo;
   $("popup-title").textContent=title;
   $("popup-subtitle").textContent=subtitle;
   $("popup-content").innerHTML=content;
@@ -98,7 +99,7 @@ function showExtras(editId=null){
   '<div class="stats"><div><span>Optativas</span><b>'+opt+'/15 cr.</b></div><div><span>Electivas</span><b>'+elec+'/10 cr.</b></div><div><span>Total</span><b>'+(opt+elec)+'/60 cr.</b></div></div>'+
   '<p class="muted" style="font-size:12px;margin-bottom:10px">'+(missing?'Faltan '+missing+' créditos para cumplir los requisitos complementarios.':'✓ Requisitos complementarios cumplidos.')+'</p>'+
   '<div class="manage-list">'+(state.extras.length?state.extras.map(x=>previewRow(x,true)).join(""):'<p class="empty">No hay materias registradas.</p>')+'</div><div id="delete-confirm"></div>'+
-  '<form id="extra-form" class="form"><h3>'+(selected?"Editar materia":"Agregar materia")+'</h3><div class="form-grid"><label>Nombre<input name="name" required maxlength="250" value="'+esc(selected?.name||"")+'" placeholder="Nombre de la materia"></label><label>Tipo<select name="kind"><option>Optativa</option><option '+(selected?.kind==="Electiva"?"selected":"")+'>Electiva</option></select></label><label>Créditos<input name="credits" type="number" min="1" step="1" required value="'+(selected?.credits||"")+'" placeholder="0"></label></div><p class="error" id="extra-error" role="alert"></p><div class="actions"><button type="button" class="secondary" '+(selected?'id="cancel-edit"':'data-close')+'>'+(selected?'Cancelar':'Cerrar')+'</button><button type="submit">'+(selected?'Guardar cambios':'Agregar')+'</button></div></form>');
+  '<form id="extra-form" class="form"><h3>'+(selected?"Editar materia":"Agregar materia")+'</h3><div class="form-grid"><label>Nombre<input name="name" required maxlength="250" value="'+esc(selected?.name||"")+'" placeholder="Nombre de la materia"></label><label>Tipo<select name="kind"><option>Optativa</option><option '+(selected?.kind==="Electiva"?"selected":"")+'>Electiva</option></select></label><label>Créditos<input name="credits" type="number" min="1" step="1" required value="'+(selected?.credits||"")+'" placeholder="0"></label></div><p class="error" id="extra-error" role="alert"></p><div class="actions"><button type="button" class="secondary" '+(selected?'id="cancel-edit"':'data-close')+'>'+(selected?'Cancelar':'Cerrar')+'</button><button type="submit">'+(selected?'Guardar cambios':'Agregar')+'</button></div></form>',true);
   $("extra-form").onsubmit=e=>{
     e.preventDefault();
     const form=new FormData(e.currentTarget),name=String(form.get("name")).trim(),kind=String(form.get("kind")),credits=Number(form.get("credits"));
@@ -118,7 +119,22 @@ function showExtras(editId=null){
 }
 $("popup-content").addEventListener("click",e=>{if(e.target.closest("[data-close]"))closePopup();});
 $("manage-extras").onclick=()=>showExtras();
+$("progress-info").onclick=()=>openPopup("Créditos de la carrera","Así se calcula tu progreso total.",
+  '<div class="credit-breakdown"><div><span>Materias obligatorias</span><b>741 cr.</b></div><div><span>Optativas y electivas</span><b>+ 60 cr.</b></div><div class="credit-total"><strong>Total para el título</strong><b>801 cr.</b></div></div>'+
+  '<div class="copy"><p>Las 25 materias obligatorias del plan aportan 741 créditos. Para obtener el título, se requieren también 60 créditos en materias optativas y electivas validadas por la Facultad.</p><p>Dentro de esos 60 créditos, el mínimo es de <strong class="minimum-highlight">15 créditos en optativas</strong> y <strong class="minimum-highlight">10 créditos en electivas</strong>. Los restantes 35 se pueden distribuir entre ambas categorías.</p></div>'+
+  '<div class="actions"><button class="secondary" data-close>Cerrar</button></div>');
+const resolutionPopup=$("resolution-popup");
+$("extras-info").onclick=()=>{if(!resolutionPopup.open)resolutionPopup.showModal();};
+function closeResolution(){if(resolutionPopup.open)resolutionPopup.close();}
+$("close-resolution").onclick=closeResolution;
+$("back-to-extras").onclick=closeResolution;
+resolutionPopup.addEventListener("click",e=>{
+  if(e.target===resolutionPopup){
+    const b=resolutionPopup.getBoundingClientRect();
+    if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeResolution();
+  }
+});
 $("information").onclick=()=>openPopup("Información","MedCheck · Versión "+VERSION,'<div class="copy"><p>Una aplicación personal creada para llevar un registro del avance en Medicina de la Udelar. – by Provi –</p><p>Tu progreso se guarda en este navegador. No hay cuentas, servidores de progreso ni envío de datos personales. Si borrás los datos del sitio, cambiás de dispositivo o usás una ventana privada, tu progreso puede perderse o no estar disponible.</p><p>La barra incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total), respetando los mínimos de 15 optativos y 10 electivos. El registro es orientativo: confirmá las previaturas con Bedelía.</p><p><a href="https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas" target="_blank" rel="noopener">Sistema de previaturas de FMed</a></p><p><a href="https://github.com/Proviuy/medcheck" target="_blank" rel="noopener">Repositorio y versión para PC</a></p><p>Sin fines de lucro · <a href="https://www.instagram.com/provi.uy/" target="_blank" rel="noopener">@provi.uy</a></p></div>');
-$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.8.1 · 28/12/2026</h3><p>Nombres completos de años y semestres.</p><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
+$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.8.2 · 28/12/2026</h3><p>Información sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.</p><h3>1.8.1 · 28/12/2026</h3><p>Nombres completos de años y semestres.</p><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
 render();
 if("serviceWorker" in navigator && location.protocol!=="file:")navigator.serviceWorker.register("./sw.js").catch(()=>{});
