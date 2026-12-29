@@ -10,7 +10,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk, font
 
-VERSION = "1.8.3"
+VERSION = "1.8.4"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -32,6 +32,12 @@ SOFT = "#573740"
 LOCKED = "#403539"
 LOCK_TEXT = "#C9B6BB"
 FONT = "Bahnschrift"
+
+
+def dim_color(widget, color):
+    """Oscurecer un color sin superponer una trama visible."""
+    r, g, b = widget.winfo_rgb(color)
+    return "#%02x%02x%02x" % tuple(int(v / 257 * .35) for v in (r, g, b))
 
 
 BUTTON_FILES = {
@@ -88,21 +94,86 @@ class RoundedButton(tk.Canvas):
         bg, fg = self.active if self.hover else self.normal
         w, h = self.w, self.h
         r = h / 2
-        try:
-            self.create_image(0, 0, anchor="nw", image=self.button_image(bg))
-        except tk.TclError:
+        if getattr(self, "_dimmed", False):
+            bg, fg = dim_color(self, bg), dim_color(self, fg)
             self.create_rectangle(r, 0, w-r, h, fill=bg, outline="")
             self.create_oval(0, 0, h, h, fill=bg, outline="")
             self.create_oval(w-h, 0, w, h, fill=bg, outline="")
+        else:
+            try:
+                self.create_image(0, 0, anchor="nw", image=self.button_image(bg))
+            except tk.TclError:
+                self.create_rectangle(r, 0, w-r, h, fill=bg, outline="")
+                self.create_oval(0, 0, h, h, fill=bg, outline="")
+                self.create_oval(w-h, 0, w, h, fill=bg, outline="")
         self.create_text(w/2, r, text=self.caption, font=self.face, fill=fg)
-        if getattr(self, "_dimmed", False):
-            self.create_rectangle(0, 0, w, h, fill="#171214", stipple="gray75", outline="")
 
     def release(self, event):
         if 0 <= event.x < self.w and 0 <= event.y < self.h:
             self.invoke()
 
     def invoke(self):
+        self.command()
+        return "break"
+
+
+class PopupButton(tk.Canvas):
+    """Botón de longitud variable, con colores y bordes propios de MedCheck."""
+    def __init__(self, parent, text, command, *, primary=False, danger=False, compact=False):
+        super().__init__(parent, bg=parent["bg"], highlightthickness=0,
+                         bd=0, cursor="hand2", takefocus=True)
+        self.command = command
+        self.caption = text
+        self.primary = primary
+        self.danger = danger
+        self.compact = compact
+        self.hover = False
+        self.face = font.Font(root=self, family=FONT, size=9 if compact else 10, weight="bold")
+        self.bind("<Enter>", lambda e: self.set_hover(True))
+        self.bind("<Leave>", lambda e: self.set_hover(False))
+        self.bind("<FocusIn>", self.paint)
+        self.bind("<FocusOut>", self.paint)
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<Return>", self.invoke)
+        self.bind("<space>", self.invoke)
+        self.set_caption(text)
+
+    def set_caption(self, text):
+        self.caption = text
+        self.h = max(26 if self.compact else 36, self.face.metrics("linespace") + (10 if self.compact else 16))
+        self.w = max(self.h, self.face.measure(text) + (20 if self.compact else 28))
+        self.configure(width=self.w, height=self.h)
+        self.paint()
+
+    def set_hover(self, hover):
+        self.hover = hover
+        self.paint()
+
+    def paint(self, event=None):
+        self.delete("all")
+        w, h = self.w, self.h
+        r = h / 2
+        if self.primary:
+            fill, fg, edge = (ORANGE if self.hover else CORAL), WINE, CORAL
+        elif self.danger:
+            fill, fg, edge = (WINE if self.hover else BURGUNDY), WHITE, BURGUNDY
+        else:
+            fill, fg, edge = (LINE if self.hover else self.master["bg"]), ORANGE, LINE
+        if self.focus_get() is self:
+            edge = ORANGE
+        def pill(inset, color):
+            self.create_rectangle(r, inset, w-r, h-inset, fill=color, outline="")
+            self.create_oval(inset, inset, h-inset, h-inset, fill=color, outline="")
+            self.create_oval(w-h+inset, inset, w-inset, h-inset, fill=color, outline="")
+        pill(0, edge)
+        pill(1, fill)
+        self.create_text(w/2, h/2, text=self.caption, font=self.face, fill=fg)
+
+    def release(self, event):
+        if 0 <= event.x < self.w and 0 <= event.y < self.h:
+            return self.invoke()
+
+    def invoke(self, event=None):
         self.command()
         return "break"
 
@@ -700,34 +771,45 @@ class MedCheck(tk.Tk):
                          bd=0, relief="flat", highlightthickness=0, padx=2, pady=0, cursor="hand2")
 
     def dim_background(self):
-        # Tk no permite desenfoque de un Frame; se oscurecen los widgets y se
-        # cubren las superficies dibujadas con una trama, sin crear otra ventana.
-        def dim(color):
-            r,g,b = self.winfo_rgb(color)
-            return "#%02x%02x%02x" % tuple(int(v / 257 * .35) for v in (r,g,b))
+        # Los controles se oscurecen de forma uniforme, sin la trama de Tk.
+        self._dimmed_canvas_items = []
         def walk(widget):
             old = {}
             for opt in ("background", "foreground", "highlightbackground", "activebackground", "activeforeground"):
                 try:
                     color = widget.cget(opt)
                     if color:
-                        widget.configure(**{opt: dim(color)})
+                        widget.configure(**{opt: dim_color(widget, color)})
                         old[opt] = color
                 except tk.TclError:
                     pass
-            self._dimmed_widgets.append((widget,old))
+            self._dimmed_widgets.append((widget, old))
             if isinstance(widget, RoundedButton):
                 widget._dimmed = True
                 widget.paint()
             elif isinstance(widget, tk.Canvas):
-                widget.create_rectangle(0,0,widget.winfo_width(),widget.winfo_height(),
-                                        fill="#171214", stipple="gray75", outline="", tags="modal_dim")
+                for item in widget.find_all():
+                    colors = {}
+                    for opt in ("fill", "outline"):
+                        try:
+                            color = widget.itemcget(item, opt)
+                            if color:
+                                widget.itemconfigure(item, **{opt: dim_color(widget, color)})
+                                colors[opt] = color
+                        except tk.TclError:
+                            pass
+                    if colors:
+                        self._dimmed_canvas_items.append((widget, item, colors))
             for child in widget.winfo_children():
                 walk(child)
         for child in self.winfo_children():
             walk(child)
 
     def restore_background(self):
+        for widget, item, colors in getattr(self, "_dimmed_canvas_items", []):
+            if widget.winfo_exists() and widget.type(item):
+                widget.itemconfigure(item, **colors)
+        self._dimmed_canvas_items = []
         for widget, old in self._dimmed_widgets:
             if not widget.winfo_exists():
                 continue
@@ -735,8 +817,6 @@ class MedCheck(tk.Tk):
             if isinstance(widget, RoundedButton):
                 widget._dimmed = False
                 widget.paint()
-            elif isinstance(widget, tk.Canvas):
-                widget.delete("modal_dim")
         self._dimmed_widgets.clear()
 
     def escape_popup(self, event=None):
@@ -773,7 +853,7 @@ class MedCheck(tk.Tk):
         self.label(header,title,bg=SURFACE,size=18,weight="bold").pack(side="left")
         if info:
             self.info_button(header, info).pack(side="left", padx=7)
-        self.action(header,"✕",self.close_popup,BG,MUTED).pack(side="right")
+        PopupButton(header, "×", self.close_popup, compact=True).pack(side="right")
         if subtitle:
             self.label(outer,subtitle,bg=SURFACE,fg=MUTED,size=10,justify="left",
                        wraplength=width-48,anchor="w").pack(fill="x",pady=(4,12))
@@ -784,105 +864,249 @@ class MedCheck(tk.Tk):
         return body
 
     def show_extras(self):
-        body = self.open_popup("Optativas y electivas", "Registrá las materias complementarias que ya aprobaste.", 700, 565, info=self.show_extra_resolution)
-        summary = tk.Frame(body,bg=BG,padx=12,pady=8)
-        summary.pack(fill="x",pady=(0,10))
+        body = self.open_popup("Optativas y electivas",
+                               "Registrá las materias complementarias que ya aprobaste.",
+                               700, 510, info=self.show_extra_resolution)
+
+        # Tres contadores, con la misma paleta que Mi progreso.
+        summary = tk.Frame(body, bg=BG, padx=12, pady=10)
+        summary.pack(fill="x", pady=(0, 9))
         totals = []
         for title in ("Optativas", "Electivas", "Total"):
-            cell = tk.Frame(summary,bg=BG)
-            cell.pack(side="left",fill="x",expand=True)
-            self.label(cell,title,bg=BG,fg=MUTED,size=10).pack()
-            value = self.label(cell,bg=BG,fg=ORANGE,size=15,weight="bold")
+            cell = tk.Frame(summary, bg=BG)
+            cell.pack(side="left", fill="x", expand=True)
+            self.label(cell, title, bg=BG, fg=MUTED, size=10).pack()
+            value = self.label(cell, bg=BG, fg=ORANGE, size=15, weight="bold")
             value.pack()
             totals.append(value)
-        style = ttk.Style(self)
-        style.configure("Extras.Treeview",background=BG,fieldbackground=BG,foreground=INK,rowheight=28,borderwidth=0)
-        style.configure("Extras.Treeview.Heading",background=SURFACE,foreground=INK)
-        style.map("Extras.Treeview",background=[("selected",BURGUNDY)],foreground=[("selected",WHITE)])
-        list_frame = tk.Frame(body,bg=SURFACE)
-        list_frame.pack(fill="both",expand=True)
-        tree = ttk.Treeview(list_frame,columns=("nombre","tipo","creditos"),show="headings",height=4,style="Extras.Treeview")
-        for key,title,w in (("nombre","Materia",300),("tipo","Tipo",110),("creditos","Créditos",70)):
-            tree.heading(key,text=title)
-            tree.column(key,width=w,minwidth=65,anchor="center" if key=="creditos" else "w",stretch=key=="nombre")
-        scroll = ttk.Scrollbar(list_frame,style="Facu.Vertical.TScrollbar",command=tree.yview)
-        tree.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right",fill="y"); tree.pack(side="left",fill="both",expand=True)
-        name = tk.StringVar(); kind = tk.StringVar(value="Optativa"); credits = tk.StringVar()
-        self.label(body,"Agregar o editar materia",bg=SURFACE,size=12,weight="bold").pack(anchor="w",pady=(12,5))
-        form = tk.Frame(body,bg=SURFACE); form.pack(fill="x")
-        def entry(label,var,w,expand=False):
-            cell=tk.Frame(form,bg=SURFACE); cell.pack(side="left",fill="x",expand=expand,padx=(0,8))
-            self.label(cell,label,bg=SURFACE,size=9).pack(anchor="w")
-            field=tk.Entry(cell,textvariable=var,width=w,bg=BG,fg=INK,insertbackground=INK,relief="flat",highlightthickness=1,highlightbackground=LINE,highlightcolor=CORAL)
-            field.pack(fill="x",ipady=5)
+        status = self.label(body, bg=SURFACE, fg=MUTED, size=10, anchor="w",
+                            justify="left", wraplength=600)
+        status.pack(fill="x", pady=(0, 9))
+
+        # La sección fija de edición se mantiene accesible aunque haya muchas materias.
+        footer = tk.Frame(body, bg=SURFACE)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        editor = tk.Frame(body, bg=SURFACE)
+        editor.pack(side="bottom", fill="x")
+        tk.Frame(editor, bg=LINE, height=1).pack(fill="x", pady=(6, 11))
+        form_title = self.label(editor, "Agregar materia", bg=SURFACE, size=12, weight="bold")
+        form_title.pack(anchor="w", pady=(0, 7))
+        name, kind, credits = tk.StringVar(), tk.StringVar(value="Optativa"), tk.StringVar()
+        form = tk.Frame(editor, bg=SURFACE)
+        form.pack(fill="x")
+        form.grid_columnconfigure(0, weight=1)
+
+        def entry(column, label, var, width):
+            cell = tk.Frame(form, bg=SURFACE)
+            cell.grid(row=0, column=column, sticky="ew", padx=(0, 10) if column != 2 else 0)
+            self.label(cell, label, bg=SURFACE, fg=MUTED, size=9).pack(anchor="w", pady=(0, 4))
+            field = tk.Entry(cell, textvariable=var, width=width, bg=BG, fg=INK,
+                             insertbackground=INK, relief="flat", bd=0, highlightthickness=1,
+                             highlightbackground=LINE, highlightcolor=CORAL, font=(FONT, 10))
+            field.pack(fill="x", ipady=7)
             return field
-        name_entry=entry("Nombre",name,22,True)
-        credit_entry=entry("Créditos",credits,7)
-        type_cell=tk.Frame(form,bg=SURFACE); type_cell.pack(side="left")
-        self.label(type_cell,"Tipo",bg=SURFACE,size=9).pack(anchor="w")
-        for value in ("Optativa","Electiva"):
-            tk.Radiobutton(type_cell,text=value,variable=kind,value=value,bg=SURFACE,fg=INK,
-                           activebackground=SURFACE,activeforeground=ORANGE,selectcolor=BG,
-                           highlightthickness=0).pack(side="left")
-        error=self.label(body,bg=SURFACE,fg=CORAL,size=9,anchor="w")
-        error.pack(fill="x",pady=5)
-        editing = [None]
+
+        name_entry = entry(0, "Nombre", name, 18)
+        type_cell = tk.Frame(form, bg=SURFACE)
+        type_cell.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        self.label(type_cell, "Tipo", bg=SURFACE, fg=MUTED, size=9).pack(anchor="w", pady=(0, 4))
+        type_group = tk.Frame(type_cell, bg=BG, highlightthickness=1, highlightbackground=LINE)
+        type_group.pack(fill="x")
+        for value in ("Optativa", "Electiva"):
+            tk.Radiobutton(type_group, text=value, variable=kind, value=value, indicatoron=False,
+                           bg=BG, fg=INK, selectcolor=BURGUNDY, activebackground=SOFT,
+                           activeforeground=WHITE, font=(FONT, 9), bd=0, relief="flat",
+                           highlightthickness=0, padx=8, pady=7, cursor="hand2").pack(side="left", expand=True, fill="x")
+        credit_entry = entry(2, "Créditos", credits, 6)
+        message = self.label(editor, bg=SURFACE, fg=CORAL, size=9, anchor="w",
+                             justify="left", wraplength=610)
+        message.pack(fill="x", pady=(5, 0))
+
+        # Listado propio de tarjetas, independiente del tema nativo de Windows.
+        list_area = tk.Frame(body, bg=SURFACE)
+        list_area.pack(fill="both", expand=True)
+        list_area.grid_columnconfigure(0, weight=1)
+        list_area.grid_rowconfigure(0, weight=1)
+        canvas = tk.Canvas(list_area, bg=SURFACE, bd=0, highlightthickness=0, width=1,
+                           height=54, yscrollincrement=16)
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(list_area, style="Facu.Vertical.TScrollbar", command=canvas.yview)
+        scroll.grid(row=0, column=1, sticky="ns", padx=(5, 0))
+        canvas.configure(yscrollcommand=scroll.set)
+        cards = tk.Frame(canvas, bg=SURFACE)
+        window = canvas.create_window((0, 0), anchor="nw", window=cards)
+        names = []
+        editing = None
+        pending_delete = None
+
+        def update_scroll(event=None):
+            if not canvas.winfo_exists():
+                return
+            canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), cards.winfo_reqheight()))
+            needs_scroll = cards.winfo_reqheight() > canvas.winfo_height() + 1
+            if needs_scroll:
+                scroll.grid()
+            else:
+                scroll.grid_remove()
+                canvas.yview_moveto(0)
+
+        def fit_cards(event):
+            canvas.itemconfigure(window, width=event.width)
+            for label, row in names:
+                if row.winfo_exists():
+                    label.configure(wraplength=max(100, event.width - 250))
+            update_scroll()
+
+        canvas.bind("<Configure>", fit_cards)
+        cards.bind("<Configure>", update_scroll)
+
+        def wheel(event):
+            if getattr(event, "num", None) == 4:
+                amount = -1
+            elif getattr(event, "num", None) == 5:
+                amount = 1
+            else:
+                amount = -1 if event.delta > 0 else 1
+            canvas.yview_scroll(amount * 3, "units")
+            return "break"
+
+        def enable_wheel(widget):
+            for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                widget.bind(event, wheel, add="+")
+            for child in widget.winfo_children():
+                enable_wheel(child)
+
+        enable_wheel(canvas)
+
         def reload():
-            tree.delete(*tree.get_children())
-            for i,n,t,c in self.store.extras():
-                tree.insert("","end",iid=str(i),values=(n,t,c))
-            o,e=self.extra_totals()
-            for label,value in zip(totals,(f"{o}/15 cr.",f"{e}/10 cr.",f"{o+e}/60 cr.")):
+            rows = self.store.extras()
+            old_position = canvas.yview()[0]
+            names.clear()
+            for child in cards.winfo_children():
+                child.destroy()
+            if not rows:
+                self.label(cards, "Todavía no agregaste materias.", bg=SURFACE, fg=MUTED,
+                           size=10, anchor="w").pack(fill="x", pady=(8, 12))
+            for i, n, t, c in rows:
+                row = tk.Frame(cards, bg=BG, padx=10, pady=8, highlightthickness=1,
+                               highlightbackground=ORANGE if editing == i else LINE)
+                row.pack(fill="x", pady=(0, 5))
+                row.grid_columnconfigure(0, weight=1)
+                details = tk.Frame(row, bg=BG)
+                details.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+                title = self.label(details, n, bg=BG, weight="bold", size=10,
+                                   anchor="w", justify="left", wraplength=280)
+                title.pack(fill="x")
+                self.label(details, t, bg=BG, fg=MUTED, size=9, anchor="w").pack(fill="x", pady=(2, 0))
+                names.append((title, row))
+                self.label(row, f"+{c} cr.", bg=BG, fg=ORANGE, size=10, weight="bold").grid(row=0, column=1, padx=(0, 9))
+                PopupButton(row, "Editar", lambda i=i, n=n, t=t, c=c: edit(i, n, t, c),
+                            compact=True).grid(row=0, column=2, padx=(0, 5))
+                PopupButton(row, "Confirmar" if pending_delete == i else "Eliminar",
+                            lambda i=i, n=n: remove(i, n), danger=pending_delete == i,
+                            compact=True).grid(row=0, column=3)
+                enable_wheel(row)
+            o, e = self.extra_totals()
+            for label, value in zip(totals, (f"{o}/15 cr.", f"{e}/10 cr.", f"{o+e}/60 cr.")):
                 label.configure(text=value)
+            missing = extra_missing(o, e)
+            status.configure(text=(f"Faltan {missing} créditos para cumplir los requisitos complementarios."
+                                   if missing else "✓ Cumpliste los requisitos complementarios."),
+                             fg=MUTED if missing else ORANGE)
+            # Compacto cuando está vacío; el listado crece hasta el límite de la ventana.
+            canvas.configure(height=min(200, max(45, 59 * len(rows))))
+            body.update_idletasks()
+            desired = self.popup.winfo_reqheight()
+            self.popup.place_configure(height=min(max(382, desired), self.winfo_height()-30))
+            body.update_idletasks()
+            if names:
+                fit_cards(type("Size", (), {"width": canvas.winfo_width()})())
+            update_scroll()
+            canvas.yview_moveto(old_position)
+
         def clear():
-            editing[0]=None; name.set(""); credits.set(""); kind.set("Optativa")
-            save_button.configure(text="Agregar"); error.configure(text="")
+            nonlocal editing, pending_delete
+            editing = pending_delete = None
+            name.set("")
+            credits.set("")
+            kind.set("Optativa")
+            form_title.configure(text="Agregar materia")
+            save_button.set_caption("Agregar")
+            cancel_button.pack_forget()
+            message.configure(text="")
+
+        def cancel():
+            clear()
+            reload()
+            name_entry.focus_set()
+
         def save():
             try:
-                c=int(credits.get())
-                if not name.get().strip() or c<=0: raise ValueError
+                c = int(credits.get())
+                if not name.get().strip() or c <= 0:
+                    raise ValueError
             except ValueError:
-                error.configure(text="Ingresá un nombre y créditos enteros positivos."); return
+                message.configure(text="Ingresá un nombre y créditos enteros positivos.")
+                return
             try:
                 with self.store.conn:
-                    if editing[0] is None:
-                        self.store.conn.execute("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)",(name.get().strip(),kind.get(),c))
+                    if editing is None:
+                        self.store.conn.execute("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)",
+                                                (name.get().strip(), kind.get(), c))
                     else:
-                        self.store.conn.execute("UPDATE complementarias SET nombre=?,tipo=?,creditos=? WHERE id=?",(name.get().strip(),kind.get(),c,editing[0]))
+                        self.store.conn.execute("UPDATE complementarias SET nombre=?,tipo=?,creditos=? WHERE id=?",
+                                                (name.get().strip(), kind.get(), c, editing))
             except sqlite3.Error:
-                error.configure(text="No se pudo guardar la materia."); return
-            clear(); reload(); name_entry.focus_set()
-        def edit():
-            selected=tree.selection()
-            if not selected: error.configure(text="Seleccioná una materia."); return
-            i=int(selected[0]); n,t,c=tree.item(str(i),"values")
-            editing[0]=i; name.set(n); kind.set(t); credits.set(c); save_button.configure(text="Guardar cambios")
-            error.configure(text=""); name_entry.focus_set()
-        def remove():
-            selected=tree.selection()
-            if not selected: error.configure(text="Seleccioná una materia."); return
-            # Confirmación dentro del mismo popup, sin abrir diálogo del sistema.
-            error.configure(text="¿Eliminar las materias seleccionadas?")
-            delete_button.configure(text="Confirmar",command=lambda: confirm_delete(selected))
-        def confirm_delete(selected):
+                message.configure(text="No se pudo guardar la materia.")
+                return
+            clear()
+            reload()
+            name_entry.focus_set()
+
+        def edit(i, n, t, c):
+            nonlocal editing, pending_delete
+            editing, pending_delete = i, None
+            name.set(n)
+            kind.set(t)
+            credits.set(c)
+            form_title.configure(text="Editar materia")
+            save_button.set_caption("Guardar cambios")
+            cancel_button.pack(side="left")
+            message.configure(text="")
+            reload()
+            name_entry.focus_set()
+
+        def remove(i, n):
+            nonlocal pending_delete
+            if pending_delete != i:
+                pending_delete = i
+                message.configure(text="¿Eliminar esta materia? Tocá Confirmar o Cancelar.")
+                cancel_button.pack(side="left")
+                reload()
+                return
             try:
                 with self.store.conn:
-                    self.store.conn.executemany("DELETE FROM complementarias WHERE id=?",[(int(i),) for i in selected])
+                    self.store.conn.execute("DELETE FROM complementarias WHERE id=?", (i,))
             except sqlite3.Error:
-                error.configure(text="No se pudo eliminar."); return
-            delete_button.configure(text="Eliminar",command=remove)
-            clear(); reload()
-        actions=tk.Frame(body,bg=SURFACE); actions.pack(fill="x")
-        save_button=self.action(actions,"Agregar",save); save_button.pack(side="left")
-        self.action(actions,"Editar",edit,BG,INK).pack(side="left",padx=5)
-        delete_button=self.action(actions,"Eliminar",remove,BURGUNDY,WHITE); delete_button.pack(side="left")
-        self.action(actions,"Cancelar",lambda:(clear(),delete_button.configure(text="Eliminar",command=remove)),BG,MUTED).pack(side="left",padx=5)
-        self.action(actions,"Cerrar",self.close_popup,BG,INK).pack(side="right")
-        tree.bind("<Double-Button-1>",lambda e: edit())
-        for widget in (name_entry,credit_entry):
-            widget.bind("<Return>",lambda e: save())
-        reload(); name_entry.focus_set()
+                message.configure(text="No se pudo eliminar la materia.")
+                return
+            if editing == i:
+                clear()
+            else:
+                pending_delete = None
+                message.configure(text="")
+                if editing is None:
+                    cancel_button.pack_forget()
+            reload()
+
+        save_button = PopupButton(footer, "Agregar", save, primary=True)
+        save_button.pack(side="right")
+        PopupButton(footer, "Cerrar", self.close_popup).pack(side="right", padx=(0, 8))
+        cancel_button = PopupButton(footer, "Cancelar", cancel)
+        for widget in (name_entry, credit_entry):
+            widget.bind("<Return>", lambda e: save())
+        reload()
+        name_entry.focus_set()
 
     def show_progress_info(self):
         self.dialog("Créditos de la carrera", "Así se calcula tu progreso total.", [
@@ -1021,7 +1245,8 @@ class MedCheck(tk.Tk):
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nCorrección de iconos y actualización de estilos en la versión web.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nNuevo menú de optativas y electivas en Python: tarjetas oscuras, acciones por materia y fondo sin trama.",
+            "Versión 1.8.3 · 28/12/2026\nCorrección de iconos y actualización de estilos en la versión web.",
             "Versión 1.8.2 · 28/12/2026\nInformación sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.",
             "Versión 1.8.1 · 28/12/2026\nNombres completos de años y semestres.",
             "Versión 1.8.0 · 28/12/2026\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
@@ -1112,3 +1337,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
