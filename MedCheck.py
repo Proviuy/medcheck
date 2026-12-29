@@ -8,9 +8,9 @@ from pathlib import Path
 import sqlite3
 import sys
 import tkinter as tk
-from tkinter import ttk, messagebox, font
+from tkinter import ttk, font
 
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -54,7 +54,6 @@ class RoundedButton(tk.Canvas):
         self.bind("<Leave>", lambda e: self.highlight(False))
         self.bind("<FocusIn>", self.paint)
         self.bind("<FocusOut>", self.paint)
-        self.bind("<Button-1>", lambda e: self.focus_set())
         self.bind("<ButtonRelease-1>", self.release)
         for key in ("<Return>", "<space>"):
             self.bind(key, lambda e: self.invoke())
@@ -89,10 +88,15 @@ class RoundedButton(tk.Canvas):
         bg, fg = self.active if self.hover else self.normal
         w, h = self.w, self.h
         r = h / 2
-        self.create_image(0, 0, anchor="nw", image=self.button_image(bg))
+        try:
+            self.create_image(0, 0, anchor="nw", image=self.button_image(bg))
+        except tk.TclError:
+            self.create_rectangle(r, 0, w-r, h, fill=bg, outline="")
+            self.create_oval(0, 0, h, h, fill=bg, outline="")
+            self.create_oval(w-h, 0, w, h, fill=bg, outline="")
         self.create_text(w/2, r, text=self.caption, font=self.face, fill=fg)
-        if self.focus_get() is self:
-            self.create_line(r, h-5, w-r, h-5, fill=fg, width=2)
+        if getattr(self, "_dimmed", False):
+            self.create_rectangle(0, 0, w, h, fill="#171214", stipple="gray75", outline="")
 
     def release(self, event):
         if 0 <= event.x < self.w and 0 <= event.y < self.h:
@@ -149,7 +153,15 @@ SUBJECTS = (
     Subject(25, "INTO", "Internado Rotatorio", 7, "13.º y 14.º semestre", 146, tuple(range(1, 25))),
 )
 BY_ID = {subject.id: subject for subject in SUBJECTS}
-TOTAL_CREDITS = sum(subject.credits for subject in SUBJECTS)
+REQUIRED_CREDITS = sum(subject.credits for subject in SUBJECTS)
+EXTRA_TARGET = 60
+TOTAL_CREDITS = REQUIRED_CREDITS + EXTRA_TARGET
+
+def extra_missing(opt, elec):
+    return max(0, EXTRA_TARGET - opt - elec, max(0, 15-opt) + max(0, 10-elec))
+
+def counted_extras(opt, elec):
+    return EXTRA_TARGET - extra_missing(opt, elec)
 ALL_IDS = frozenset(BY_ID)
 MILESTONES = (
     ("4.º año", "Llegar a cuarto año", frozenset(FIRST_TRIENNIUM)),
@@ -189,7 +201,12 @@ class ProgressStore:
         self.conn = sqlite3.connect(path)
         self.conn.execute("CREATE TABLE IF NOT EXISTS aprobadas "
                           "(materia_id INTEGER PRIMARY KEY, fecha TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS complementarias "
+                          "(id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, tipo TEXT NOT NULL, creditos INTEGER NOT NULL)")
         self.conn.commit()
+
+    def extras(self):
+        return list(self.conn.execute("SELECT id,nombre,tipo,creditos FROM complementarias ORDER BY id"))
 
     def load(self):
         return {row[0] for row in self.conn.execute("SELECT materia_id FROM aprobadas")} & ALL_IDS
@@ -274,8 +291,8 @@ class MedCheck(tk.Tk):
         self.year_counts = {}
         self.goal_labels = []
         self.store = ProgressStore()
-        self.store.conn.execute("CREATE TABLE IF NOT EXISTS complementarias (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, tipo TEXT NOT NULL, creditos INTEGER NOT NULL)")
-        self.store.conn.commit()
+        self.popup = None
+        self._dimmed_widgets = []
         self.approved = self.store.load()
         self.logo_image = None
         try:
@@ -286,6 +303,7 @@ class MedCheck(tk.Tk):
         except tk.TclError:
             pass
         self.setup_scrollbar()
+        self.bind("<Escape>", self.escape_popup, add="+")
         self.build_ui()
         self.refresh()
 
@@ -295,10 +313,14 @@ class MedCheck(tk.Tk):
 
     def setup_scrollbar(self):
         # Las puntas permanecen fijas al estirar el centro de cada imagen.
-        self.scroll_images = [
-            tk.PhotoImage(master=self, file=str(IMAGES_DIR / f"barra_{name}.png"))
-            for name in ("riel", "control", "activo")
-        ]
+        try:
+            self.scroll_images = [
+                tk.PhotoImage(master=self, file=str(IMAGES_DIR / f"barra_{name}.png"))
+                for name in ("riel", "control", "activo")
+            ]
+        except tk.TclError:
+            ttk.Style(self).configure("Facu.Vertical.TScrollbar", background=LINE, troughcolor=BG)
+            return
         track, thumb, hover = self.scroll_images
         style = ttk.Style(self)
         style.element_create("Facu.trough", "image", track, border=(0, 7), padding=0)
@@ -478,26 +500,26 @@ class MedCheck(tk.Tk):
         self.build_course_list()
 
         right = tk.Frame(body, bg=BG, width=332)
-        right.grid(row=0, column=1, sticky="new")
+        right.grid(row=0, column=1, sticky="nsew")
         right.pack_propagate(False)
-        right.configure(height=620)
+        
         self.label(right, "Mi progreso", fg=INK, size=17, weight="bold").pack(anchor="w", pady=(0, 13))
         card = tk.Frame(right, bg=SURFACE, highlightthickness=1, highlightbackground=LINE, padx=17, pady=17)
         card.pack(fill="x")
-        self.label(card, "Créditos obligatorios", bg=SURFACE, fg=MUTED, size=10).pack(anchor="w")
+        self.label(card, "Créditos totales", bg=SURFACE, fg=MUTED, size=10).pack(anchor="w")
         numbers = tk.Frame(card, bg=SURFACE)
         numbers.pack(fill="x", pady=(4, 2))
         self.credits_label = self.label(numbers, bg=SURFACE, fg=ORANGE, size=23, weight="bold")
         self.credits_label.pack(side="left")
         self.percent_label = self.label(numbers, bg=SURFACE, fg=MUTED, size=13, weight="bold")
         self.percent_label.pack(side="right")
-        self.progress = tk.Canvas(card, bg=SURFACE, height=73, highlightthickness=0, bd=0)
+        self.progress = tk.Canvas(card, bg=SURFACE, height=63, highlightthickness=0, bd=0)
         self.progress.pack(fill="x", pady=(9, 7))
         self.progress.bind("<Configure>", lambda _: self.draw_progress())
         tk.Frame(card, height=1, bg=LINE).pack(fill="x", pady=(0, 4))
         for i, (_, long_name, required_ids) in enumerate(MILESTONES):
             item = tk.Frame(card, bg=SURFACE)
-            item.pack(fill="x", pady=(12, 6))
+            item.pack(fill="x", pady=(8, 3))
             self.label(item, long_name, bg=SURFACE, fg=INK, size=11, weight="bold", anchor="w").pack(fill="x")
             label = self.label(item, bg=SURFACE, fg=MUTED, size=10, anchor="w", justify="left", wraplength=270)
             label.pack(fill="x", pady=(3, 0))
@@ -508,8 +530,18 @@ class MedCheck(tk.Tk):
         self.saved_label.pack(anchor="w", pady=(8, 0))
         self.extra_summary = self.label(right, fg=ORANGE, size=10, anchor="w")
         self.extra_summary.pack(fill="x", pady=(8, 2))
-        tk.Button(right, text="Optativas y electivas", command=self.show_extras, bg=BURGUNDY,
-                  fg=WHITE, activebackground=WINE, activeforeground=WHITE, relief="flat", cursor="hand2").pack(fill="x")
+        self.action(right, "Optativas y electivas", self.show_extras, BURGUNDY, WHITE).pack(fill="x")
+        preview = tk.Frame(right, bg=BG)
+        preview.pack(fill="both", expand=True, pady=(7, 0))
+        self.extra_canvas = tk.Canvas(preview, bg=BG, bd=0, highlightthickness=0)
+        self.extra_canvas.pack(side="left", fill="both", expand=True)
+        bar = ttk.Scrollbar(preview, style="Facu.Vertical.TScrollbar", command=self.extra_canvas.yview)
+        bar.pack(side="right", fill="y")
+        self.extra_canvas.configure(yscrollcommand=bar.set)
+        self.extra_preview = tk.Frame(self.extra_canvas, bg=BG)
+        self.extra_window = self.extra_canvas.create_window((0,0), anchor="nw", window=self.extra_preview)
+        self.extra_canvas.bind("<Configure>", lambda e: self.extra_canvas.itemconfigure(self.extra_window, width=e.width))
+        self.extra_preview.bind("<Configure>", lambda e: self.extra_canvas.configure(scrollregion=self.extra_canvas.bbox("all")))
 
         footer = tk.Frame(self, bg=BG, padx=26, pady=12)
         tk.Frame(self, bg=LINE, height=1).pack(fill="x")
@@ -553,9 +585,11 @@ class MedCheck(tk.Tk):
 
     def on_wheel(self, event):
         # Solo desplazar el listado cuando el cursor está sobre esa sección.
+        if self.popup is not None:
+            return
         widget = self.winfo_containing(self.winfo_pointerx(), self.winfo_pointery())
         while widget is not None:
-            if widget == self.canvas.master:
+            if widget in (self.canvas.master, self.extra_canvas.master):
                 if getattr(event, "num", None) == 4:
                     amount = -1
                 elif getattr(event, "num", None) == 5:
@@ -563,7 +597,7 @@ class MedCheck(tk.Tk):
                 else:
                     delta = event.delta
                     amount = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
-                self.canvas.yview_scroll(amount * 3, "units")
+                (self.canvas if widget == self.canvas.master else self.extra_canvas).yview_scroll(amount * 3, "units")
                 return "break"
             widget = getattr(widget, "master", None)
 
@@ -574,25 +608,29 @@ class MedCheck(tk.Tk):
             related = sorted(removed - {sid})
             if related:
                 names = "\n".join("• " + BY_ID[i].name for i in related)
-                if not messagebox.askyesno("Quitar aprobación",
-                        f"Al destachar {s.name}, también quedarán sin sus previaturas:\n\n{names}\n\n"
-                        "¿Querés destachar todas estas materias? Podés cancelar.", parent=self):
-                    return
+                self.dialog("Quitar aprobación", s.name,
+                            ["También se quitarán estas aprobaciones por sus previaturas:", names],
+                            confirm=lambda: self.save_approved(new))
+                return
         elif not eligible(s, self.approved):
             self.show_requirements(s)
             return
         else:
             new = self.approved | {sid}
+        self.save_approved(new)
+
+    def save_approved(self, new):
         try:
             self.store.save(new)
         except (sqlite3.Error, OSError) as exc:
-            messagebox.showerror("No se pudo guardar", f"No se modificó tu progreso.\n\n{exc}", parent=self)
+            self.dialog("No se pudo guardar", "Tu progreso no fue modificado.", [str(exc)])
             return
         self.approved = new
         self.refresh()
 
     def refresh(self):
-        credits = credit_sum(self.approved)
+        o, e = self.extra_totals()
+        credits = credit_sum(self.approved) + counted_extras(o,e)
         self.credits_label.configure(text=f"{credits} / {TOTAL_CREDITS}")
         self.percent_label.configure(text=f"{credits / TOTAL_CREDITS:.1%}".replace(".", ","))
         self.subject_count.configure(text=f"{len(self.approved)} de {len(SUBJECTS)} aprobadas")
@@ -623,91 +661,214 @@ class MedCheck(tk.Tk):
             else:
                 label.configure(text="✓ Objetivo alcanzado", fg=ORANGE)
         o, e = self.extra_totals()
-        missing = max(60-o-e, max(0,15-o)+max(0,10-e), 0)
+        missing = extra_missing(o,e)
         self.extra_summary.configure(text=f"Optativas y electivas: {o+e}/60 cr.")
         if missing:
             self.goal_labels[-1].configure(text=f"Faltan {credit_sum(ALL_IDS-self.approved)} cr. obligatorios y {missing} complementarios", fg=MUTED)
+        self.refresh_extra_preview()
         self.draw_progress()
 
     def extra_totals(self):
         totals = dict(self.store.conn.execute("SELECT tipo, SUM(creditos) FROM complementarias GROUP BY tipo"))
         return totals.get("Optativa", 0), totals.get("Electiva", 0)
 
-    def show_extras(self):
-        if getattr(self, "extras_overlay", None) is not None:
+    def refresh_extra_preview(self):
+        for child in self.extra_preview.winfo_children():
+            child.destroy()
+        rows = self.store.extras()
+        if not rows:
+            self.label(self.extra_preview, "Todavía no agregaste materias.", fg=MUTED,
+                       size=9, anchor="w").pack(fill="x", pady=5)
+        for _, name, kind, credits in rows:
+            item = tk.Frame(self.extra_preview, bg=SURFACE, padx=9, pady=5)
+            item.pack(fill="x", pady=3)
+            self.label(item, f"+{credits} cr.", bg=SURFACE, fg=ORANGE, weight="bold", size=10).pack(side="right", padx=(5,0))
+            self.label(item, name, bg=SURFACE, size=10, anchor="w", justify="left", wraplength=212).pack(anchor="w", fill="x")
+            self.label(item, kind, bg=SURFACE, fg=MUTED, size=9, anchor="w").pack(anchor="w")
+
+    def action(self, parent, text, command, bg=CORAL, fg=WINE):
+        return tk.Button(parent, text=text, command=command, bg=bg, fg=fg,
+                         activebackground=LINE, activeforeground=INK,
+                         relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, cursor="hand2")
+
+    def dim_background(self):
+        # Tk no permite desenfoque de un Frame; se oscurecen los widgets y se
+        # cubren las superficies dibujadas con una trama, sin crear otra ventana.
+        def dim(color):
+            r,g,b = self.winfo_rgb(color)
+            return "#%02x%02x%02x" % tuple(int(v / 257 * .35) for v in (r,g,b))
+        def walk(widget):
+            old = {}
+            for opt in ("background", "foreground", "highlightbackground", "activebackground", "activeforeground"):
+                try:
+                    color = widget.cget(opt)
+                    if color:
+                        widget.configure(**{opt: dim(color)})
+                        old[opt] = color
+                except tk.TclError:
+                    pass
+            self._dimmed_widgets.append((widget,old))
+            if isinstance(widget, RoundedButton):
+                widget._dimmed = True
+                widget.paint()
+            elif isinstance(widget, tk.Canvas):
+                widget.create_rectangle(0,0,widget.winfo_width(),widget.winfo_height(),
+                                        fill="#171214", stipple="gray75", outline="", tags="modal_dim")
+            for child in widget.winfo_children():
+                walk(child)
+        for child in self.winfo_children():
+            walk(child)
+
+    def restore_background(self):
+        for widget, old in self._dimmed_widgets:
+            if not widget.winfo_exists():
+                continue
+            widget.configure(**old)
+            if isinstance(widget, RoundedButton):
+                widget._dimmed = False
+                widget.paint()
+            elif isinstance(widget, tk.Canvas):
+                widget.delete("modal_dim")
+        self._dimmed_widgets.clear()
+
+    def escape_popup(self, event=None):
+        if self.popup is not None:
+            self.close_popup()
+            return "break"
+
+    def close_popup(self):
+        if self.popup is None:
             return
-        previous = self.focus_get()
-        overlay = tk.Frame(self, bg="#292124", takefocus=True)
-        self.extras_overlay = overlay
-        overlay.place(relwidth=1, relheight=1)
-        overlay.lift()
-        body = tk.Frame(overlay, bg=SURFACE, padx=24, pady=20,
-                        highlightthickness=1, highlightbackground=LINE)
-        body.place(relx=.5, rely=.5, anchor="center", width=650)
-        def close(event=None):
-            overlay.grab_release()
-            overlay.destroy()
-            self.extras_overlay = None
-            if previous and previous.winfo_exists():
-                previous.focus_set()
-        overlay.bind("<Escape>", close)
-        self.label(body, "Optativas y electivas", bg=SURFACE, size=19, weight="bold").pack(anchor="w")
-        summary = self.label(body, bg=SURFACE, fg=ORANGE, justify="left", anchor="w")
-        summary.pack(fill="x", pady=10)
+        self.popup.grab_release()
+        self.popup.destroy()
+        self.popup = None
+        self.restore_background()
+        self.refresh()
+        self.focus_set()
+
+    def open_popup(self, title, subtitle="", width=620, height=480):
+        if self.popup is not None:
+            self.close_popup()
+        self.dim_background()
+        outer = tk.Frame(self, bg=SURFACE, highlightthickness=1, highlightbackground=LINE,
+                         padx=23, pady=18, takefocus=True)
+        self.popup = outer
+        outer.place(relx=.5, rely=.5, anchor="center",
+                    width=min(width, self.winfo_width()-30), height=min(height, self.winfo_height()-30))
+        outer.lift()
+        header = tk.Frame(outer,bg=SURFACE)
+        header.pack(fill="x")
+        self.label(header,title,bg=SURFACE,size=18,weight="bold").pack(side="left")
+        self.action(header,"✕",self.close_popup,BG,MUTED).pack(side="right")
+        if subtitle:
+            self.label(outer,subtitle,bg=SURFACE,fg=MUTED,size=10,justify="left",
+                       wraplength=width-48,anchor="w").pack(fill="x",pady=(4,12))
+        body = tk.Frame(outer,bg=SURFACE)
+        body.pack(fill="both",expand=True)
+        outer.grab_set()
+        outer.focus_set()
+        return body
+
+    def show_extras(self):
+        body = self.open_popup("Optativas y electivas", "Registrá las materias complementarias que ya aprobaste.", 700, 565)
+        summary = tk.Frame(body,bg=BG,padx=12,pady=8)
+        summary.pack(fill="x",pady=(0,10))
+        totals = []
+        for title in ("Optativas", "Electivas", "Total"):
+            cell = tk.Frame(summary,bg=BG)
+            cell.pack(side="left",fill="x",expand=True)
+            self.label(cell,title,bg=BG,fg=MUTED,size=10).pack()
+            value = self.label(cell,bg=BG,fg=ORANGE,size=15,weight="bold")
+            value.pack()
+            totals.append(value)
         style = ttk.Style(self)
-        style.configure("Extras.Treeview", background=BG, fieldbackground=BG, foreground=INK, rowheight=25)
-        style.configure("Extras.Treeview.Heading", background=SURFACE, foreground=INK)
-        tree = ttk.Treeview(body, columns=("nombre", "tipo", "creditos"), show="headings", height=5, style="Extras.Treeview")
-        for key, title, width in (("nombre","Materia",300),("tipo","Tipo",100),("creditos","Créditos",80)):
-            tree.heading(key, text=title)
-            tree.column(key, width=width, anchor="w")
-        tree.pack(fill="x")
+        style.configure("Extras.Treeview",background=BG,fieldbackground=BG,foreground=INK,rowheight=28,borderwidth=0)
+        style.configure("Extras.Treeview.Heading",background=SURFACE,foreground=INK)
+        style.map("Extras.Treeview",background=[("selected",BURGUNDY)],foreground=[("selected",WHITE)])
+        list_frame = tk.Frame(body,bg=SURFACE)
+        list_frame.pack(fill="both",expand=True)
+        tree = ttk.Treeview(list_frame,columns=("nombre","tipo","creditos"),show="headings",height=4,style="Extras.Treeview")
+        for key,title,w in (("nombre","Materia",300),("tipo","Tipo",110),("creditos","Créditos",70)):
+            tree.heading(key,text=title)
+            tree.column(key,width=w,minwidth=65,anchor="center" if key=="creditos" else "w",stretch=key=="nombre")
+        scroll = ttk.Scrollbar(list_frame,style="Facu.Vertical.TScrollbar",command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y"); tree.pack(side="left",fill="both",expand=True)
         name = tk.StringVar(); kind = tk.StringVar(value="Optativa"); credits = tk.StringVar()
-        self.label(body, "Agregar materia", bg=SURFACE, size=13, weight="bold").pack(anchor="w", pady=(16,6))
+        self.label(body,"Agregar o editar materia",bg=SURFACE,size=12,weight="bold").pack(anchor="w",pady=(12,5))
         form = tk.Frame(body,bg=SURFACE); form.pack(fill="x")
-        entries = []
-        for title, var in (("Materia",name),("Tipo",kind),("Créditos",credits)):
-            cell=tk.Frame(form,bg=SURFACE); cell.pack(side="left",fill="x",expand=title=="Materia",padx=3)
-            self.label(cell,title,bg=SURFACE,size=9).pack(anchor="w")
-            if title == "Tipo":
-                widget=ttk.Combobox(cell,textvariable=var,values=("Optativa","Electiva"),state="readonly",width=10)
-            else:
-                widget=tk.Entry(cell,textvariable=var,width=8 if title=="Créditos" else 24,bg=BG,fg=INK,insertbackground=INK,relief="flat",highlightthickness=1,highlightbackground=LINE,highlightcolor=CORAL)
-            widget.pack(fill="x",ipady=5); entries.append(widget)
-        error=self.label(body,bg=SURFACE,fg=CORAL,size=9,anchor="w"); error.pack(fill="x",pady=5)
+        def entry(label,var,w,expand=False):
+            cell=tk.Frame(form,bg=SURFACE); cell.pack(side="left",fill="x",expand=expand,padx=(0,8))
+            self.label(cell,label,bg=SURFACE,size=9).pack(anchor="w")
+            field=tk.Entry(cell,textvariable=var,width=w,bg=BG,fg=INK,insertbackground=INK,relief="flat",highlightthickness=1,highlightbackground=LINE,highlightcolor=CORAL)
+            field.pack(fill="x",ipady=5)
+            return field
+        name_entry=entry("Nombre",name,22,True)
+        credit_entry=entry("Créditos",credits,7)
+        type_cell=tk.Frame(form,bg=SURFACE); type_cell.pack(side="left")
+        self.label(type_cell,"Tipo",bg=SURFACE,size=9).pack(anchor="w")
+        for value in ("Optativa","Electiva"):
+            tk.Radiobutton(type_cell,text=value,variable=kind,value=value,bg=SURFACE,fg=INK,
+                           activebackground=SURFACE,activeforeground=ORANGE,selectcolor=BG,
+                           highlightthickness=0).pack(side="left")
+        error=self.label(body,bg=SURFACE,fg=CORAL,size=9,anchor="w")
+        error.pack(fill="x",pady=5)
+        editing = [None]
         def reload():
             tree.delete(*tree.get_children())
-            for i,n,t,c in self.store.conn.execute("SELECT id,nombre,tipo,creditos FROM complementarias ORDER BY id"):
-                tree.insert("", "end", iid=str(i), values=(n,t,c))
-            o,e=self.extra_totals(); missing=max(60-o-e,max(0,15-o)+max(0,10-e),0)
-            summary.configure(text=f"Total: {o+e}/60 créditos · Optativas: {o}/15 · Electivas: {e}/10\n" + (f"Faltan al menos {missing} créditos" if missing else "✓ Requisitos cumplidos"))
-            self.refresh()
-        def add(event=None):
+            for i,n,t,c in self.store.extras():
+                tree.insert("","end",iid=str(i),values=(n,t,c))
+            o,e=self.extra_totals()
+            for label,value in zip(totals,(f"{o}/15 cr.",f"{e}/10 cr.",f"{o+e}/60 cr.")):
+                label.configure(text=value)
+        def clear():
+            editing[0]=None; name.set(""); credits.set(""); kind.set("Optativa")
+            save_button.configure(text="Agregar"); error.configure(text="")
+        def save():
             try:
                 c=int(credits.get())
-                if c<=0 or not name.get().strip(): raise ValueError()
+                if not name.get().strip() or c<=0: raise ValueError
             except ValueError:
-                error.configure(text="Ingresá una materia y créditos enteros positivos."); return
+                error.configure(text="Ingresá un nombre y créditos enteros positivos."); return
             try:
                 with self.store.conn:
-                    self.store.conn.execute("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)",(name.get().strip(),kind.get(),c))
+                    if editing[0] is None:
+                        self.store.conn.execute("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)",(name.get().strip(),kind.get(),c))
+                    else:
+                        self.store.conn.execute("UPDATE complementarias SET nombre=?,tipo=?,creditos=? WHERE id=?",(name.get().strip(),kind.get(),c,editing[0]))
             except sqlite3.Error:
                 error.configure(text="No se pudo guardar la materia."); return
-            name.set(""); credits.set(""); error.configure(text=""); reload(); entries[0].focus_set()
+            clear(); reload(); name_entry.focus_set()
+        def edit():
+            selected=tree.selection()
+            if not selected: error.configure(text="Seleccioná una materia."); return
+            i=int(selected[0]); n,t,c=tree.item(str(i),"values")
+            editing[0]=i; name.set(n); kind.set(t); credits.set(c); save_button.configure(text="Guardar cambios")
+            error.configure(text=""); name_entry.focus_set()
         def remove():
             selected=tree.selection()
-            if selected and messagebox.askyesno("Eliminar","¿Eliminar la materia seleccionada?",parent=self):
+            if not selected: error.configure(text="Seleccioná una materia."); return
+            # Confirmación dentro del mismo popup, sin abrir diálogo del sistema.
+            error.configure(text="¿Eliminar las materias seleccionadas?")
+            delete_button.configure(text="Confirmar",command=lambda: confirm_delete(selected))
+        def confirm_delete(selected):
+            try:
                 with self.store.conn:
                     self.store.conn.executemany("DELETE FROM complementarias WHERE id=?",[(int(i),) for i in selected])
-                reload()
-        actions=tk.Frame(body,bg=SURFACE); actions.pack(fill="x",pady=(5,0))
-        for title,cmd,bg,fg in (("Guardar materia",add,CORAL,WINE),("Eliminar seleccionada",remove,BURGUNDY,WHITE),("Cerrar",close,BG,INK)):
-            tk.Button(actions,text=title,command=cmd,bg=bg,fg=fg,activebackground=LINE,activeforeground=INK,relief="flat",padx=10,pady=6,cursor="hand2").pack(side="left",padx=3)
-        for widget in entries:
-            widget.bind("<Escape>",close)
-        entries[0].bind("<Return>",add); entries[2].bind("<Return>",add)
-        reload()
-        overlay.grab_set(); entries[0].focus_set()
+            except sqlite3.Error:
+                error.configure(text="No se pudo eliminar."); return
+            delete_button.configure(text="Eliminar",command=remove)
+            clear(); reload()
+        actions=tk.Frame(body,bg=SURFACE); actions.pack(fill="x")
+        save_button=self.action(actions,"Agregar",save); save_button.pack(side="left")
+        self.action(actions,"Editar",edit,BG,INK).pack(side="left",padx=5)
+        delete_button=self.action(actions,"Eliminar",remove,BURGUNDY,WHITE); delete_button.pack(side="left")
+        self.action(actions,"Cancelar",lambda:(clear(),delete_button.configure(text="Eliminar",command=remove)),BG,MUTED).pack(side="left",padx=5)
+        self.action(actions,"Cerrar",self.close_popup,BG,INK).pack(side="right")
+        tree.bind("<Double-Button-1>",lambda e: edit())
+        for widget in (name_entry,credit_entry):
+            widget.bind("<Return>",lambda e: save())
+        reload(); name_entry.focus_set()
 
     def draw_progress(self):
         c = self.progress
@@ -719,11 +880,11 @@ class MedCheck(tk.Tk):
         def x(credits):
             return left + (right - left) * credits / TOTAL_CREDITS
         c.create_rectangle(left, 13, right, 25, fill=LINE, outline="")
-        earned = credit_sum(self.approved)
+        earned = credit_sum(self.approved) + counted_extras(*self.extra_totals())
         if earned:
             c.create_rectangle(left, 13, x(earned), 25, fill=CORAL, outline="")
         for short, _, required in MILESTONES:
-            threshold = credit_sum(required)
+            threshold = TOTAL_CREDITS if short == "Título" else credit_sum(required)
             pos = x(threshold)
             anchor = "e" if threshold == TOTAL_CREDITS else "center"
             label_x = pos - 7 if short == "Internado" else pos
@@ -733,44 +894,50 @@ class MedCheck(tk.Tk):
             c.create_text(label_x, 57, text=f"{threshold} cr.", anchor=anchor, fill=MUTED, font=(FONT, 8))
         c.create_text(left, 42, text="0", anchor="w", fill=MUTED, font=(FONT, 8))
 
-    def dialog(self, title, subtitle, paragraphs, max_height=520):
-        window = tk.Toplevel(self)
-        window.title(title + " · MedCheck")
-        window.configure(bg=BG)
-        window.transient(self)
-        window.geometry(f"540x{max_height}")
-        window.minsize(420, 260)
-        window.grab_set()
-        body = tk.Frame(window, bg=BG, padx=24, pady=18)
-        body.pack(fill="both", expand=True)
-        self.label(body, title, fg=INK, size=17, weight="bold", anchor="w").pack(fill="x")
-        self.label(body, subtitle, fg=MUTED, size=10, anchor="w", justify="left", wraplength=470).pack(fill="x", pady=(6, 12))
-        text_frame = tk.Frame(body, bg=BG)
-        text_frame.pack(fill="both", expand=True)
-        text = tk.Text(text_frame, wrap="word", bg=SURFACE, fg=INK, relief="flat", highlightthickness=1,
-                       highlightbackground=LINE, font=(FONT, 11), padx=12, pady=12, spacing3=6)
-        scroll = ttk.Scrollbar(text_frame, style="Facu.Vertical.TScrollbar", command=text.yview)
+    def dialog(self, title, subtitle, paragraphs, max_height=480, confirm=None):
+        body = self.open_popup(title,subtitle,590,max_height)
+        footer = tk.Frame(body,bg=SURFACE); footer.pack(side="bottom",fill="x",pady=(12,0))
+        self.action(footer,"Cancelar" if confirm else "Cerrar",self.close_popup,BG,INK).pack(side="right")
+        if confirm:
+            def accept():
+                self.close_popup()
+                confirm()
+            self.action(footer,"Confirmar",accept).pack(side="right",padx=6)
+        frame = tk.Frame(body,bg=SURFACE); frame.pack(fill="both",expand=True)
+        text = tk.Text(frame,wrap="word",bg=BG,fg=INK,relief="flat",highlightthickness=0,
+                       font=(FONT,11),padx=14,pady=12,spacing3=7)
+        scroll=ttk.Scrollbar(frame,style="Facu.Vertical.TScrollbar",command=text.yview)
         text.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        text.pack(side="left", fill="both", expand=True)
-        text.insert("1.0", "\n\n".join(paragraphs))
+        scroll.pack(side="right",fill="y"); text.pack(side="left",fill="both",expand=True)
+        text.insert("1.0","\n\n".join(paragraphs))
         text.configure(state="disabled")
-        RoundedButton(body, window.destroy).style(
-            "Cerrar", BURGUNDY, WHITE, WINE, WHITE).pack(anchor="e", pady=(13, 0))
-        window.bind("<Escape>", lambda _: window.destroy())
-        return window
+        return body
 
     def show_requirements(self, subject):
-        requirements, alternatives = missing_requirements(subject, self.approved)
-        paragraphs = []
-        if requirements:
-            paragraphs.append("Materias obligatorias pendientes:\n" + "\n".join("• " + BY_ID[i].name for i in requirements))
-        if alternatives:
-            paragraphs.append("Además, necesitás aprobar al menos una de estas materias:\n" +
-                              "\n".join("• " + BY_ID[i].name for i in alternatives))
-        if subject.note:
-            paragraphs.append("Nota del plan: " + subject.note)
-        self.dialog("Previaturas", subject.name, paragraphs, 460)
+        body = self.open_popup("Previaturas",subject.name,620,500)
+        mandatory, alternatives = missing_requirements(subject,self.approved)
+        self.label(body,f"{len(subject.all_of)-len(mandatory)}/{len(subject.all_of)} obligatorias cumplidas",
+                   bg=SURFACE,fg=ORANGE,size=11,weight="bold").pack(anchor="w",pady=(0,8))
+        self.action(body,"Cerrar",self.close_popup,BG,INK).pack(side="bottom",anchor="e",pady=(12,0))
+        box=tk.Frame(body,bg=BG); box.pack(fill="both",expand=True)
+        text=tk.Text(box,bg=BG,fg=INK,wrap="word",font=self.font_normal,relief="flat",bd=0,
+                     highlightthickness=0,padx=14,pady=12,spacing3=8)
+        scroll=ttk.Scrollbar(box,style="Facu.Vertical.TScrollbar",command=text.yview)
+        scroll.pack(side="right",fill="y"); text.pack(side="left",fill="both",expand=True)
+        text.configure(yscrollcommand=scroll.set)
+        text.tag_configure("heading",foreground=ORANGE,font=(FONT,11,"bold"),spacing1=8)
+        text.tag_configure("done",foreground=MUTED,font=self.font_done)
+        text.tag_configure("pending",foreground=INK,font=self.font_normal)
+        def section(title,ids):
+            if not ids: return
+            text.insert("end",title+"\n","heading")
+            for i in ids:
+                done=i in self.approved
+                text.insert("end",("✓  " if done else "○  ")+BY_ID[i].name+"\n","done" if done else "pending")
+        section("Todas estas materias",subject.all_of)
+        section("Al menos una de estas · "+("pendiente" if alternatives else "cumplida"),subject.any_of)
+        if subject.note: text.insert("end","\n"+subject.note)
+        text.configure(state="disabled")
 
     def show_info(self):
         self.dialog("Información", f"MedCheck · Versión {VERSION}", [
@@ -781,13 +948,14 @@ class MedCheck(tk.Tk):
             "Para hacer una copia de seguridad, cerrá la aplicación y copiá ese archivo. No se envían datos a internet.",
             "Fuente oficial de las 25 unidades curriculares (2026)\n"
             "https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas",
-            "La barra principal muestra las 25 materias obligatorias. Las optativas y electivas se registran por separado según Exp. Nº 071700-000890-13. No se incluyen equivalencias de planes anteriores. Consultá con Bedelía para confirmar tu habilitación.",
+            "La barra principal incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total). Se mantienen los mínimos de 15 optativos y 10 electivos; los excedentes no inflan el porcentaje. No se incluyen equivalencias de planes anteriores. Consultá con Bedelía para confirmar tu habilitación.",
             "Sin fines de lucro. Código editable en Visual Studio Code."
         ])
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nPopup integrado para registrar optativas y electivas, sin ventana adicional.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
+            "Versión 1.7.1 · 28/12/2026\nPopup integrado para registrar optativas y electivas.",
             "Versión 1.7.0 · 28/12/2026\nRegistro de optativas y electivas con control de mínimos y guardado local.",
             "Versión 1.6.3 · 28/12/2026\nEliminación del marco exterior claro de Windows.",
             "Versión 1.6.2 · 28/12/2026\nControles sin recuadros y ajuste del borde superior de Windows.",
@@ -864,7 +1032,7 @@ def main():
     try:
         app = MedCheck()
     except (sqlite3.Error, OSError) as exc:
-        messagebox.showerror("MedCheck", f"No se pudo abrir el progreso local. No se borraron datos.\n\n{exc}")
+        print(f"MedCheck: no se pudo abrir el progreso local. No se borraron datos. {exc}", file=sys.stderr)
         return 1
     if sys.platform == "win32":
         app.after_idle(app.set_windows_icons)

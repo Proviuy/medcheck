@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es-UY">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#382d30">
+  <meta name="description" content="Registro local del progreso en la carrera de Medicina de la Udelar.">
+  <title>MedCheck · Medicina Udelar</title>
+  <link rel="icon" href="imagenes/logo.png">
+  <link rel="apple-touch-icon" href="imagenes/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="subjects.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="brand"><img src="imagenes/logo.png" width="48" height="48" alt=""><div><h1>MedCheck</h1><p>Medicina · Universidad de la República</p></div></div>
+    <span class="header-note">Previaturas · 2026</span>
+  </header>
+  <main class="layout">
+    <section class="plan">
+      <div class="section-title"><h2>Plan de estudios</h2><span id="subject-count"></span></div>
+      <div class="legend"><span class="accent">✓ Aprobada</span><span>○ Habilitada</span><span>◉ Bloqueada</span></div>
+      <div id="subjects"></div>
+    </section>
+    <aside class="sidebar">
+      <h2>Mi progreso</h2>
+      <section class="card progress-card">
+        <p class="muted">Créditos totales</p>
+        <div class="numbers"><strong id="credits">0 / 801</strong><span id="percent">0 %</span></div>
+        <div class="progress" role="progressbar" aria-label="Progreso total de la carrera" aria-valuemin="0" aria-valuemax="801" aria-valuenow="0"><div id="progress-fill"></div><i style="left:33.08%"></i><i style="left:74.28%"></i></div>
+        <div class="markers"><span>0</span><span style="left:33.08%">4.º año<br>265 cr.</span><span style="left:74.28%">Internado<br>595 cr.</span><span>Título<br>801 cr.</span></div>
+        <div class="milestones" id="goals"></div>
+      </section>
+      <p id="save-status" class="save-status" role="status">✓ Progreso guardado en este dispositivo</p>
+      <section class="extra-section">
+        <div class="section-title"><h3>Optativas y electivas</h3><span id="extra-total" class="accent">0/60 cr.</span></div>
+        <button class="wine full" id="manage-extras">Gestionar materias</button>
+        <div id="extra-preview"></div>
+      </section>
+    </aside>
+  </main>
+  <footer><span>– by Provi –</span><div><button class="secondary" id="information">ⓘ Información</button><button class="secondary" id="updates">Actualizaciones</button></div></footer>
+  <dialog id="popup" aria-labelledby="popup-title">
+    <div class="modal-heading"><h2 id="popup-title"></h2><button class="close" id="close-popup" aria-label="Cerrar">×</button></div>
+    <p id="popup-subtitle" class="muted"></p>
+    <div id="popup-content"></div>
+  </dialog>
+</body>
+</html>
