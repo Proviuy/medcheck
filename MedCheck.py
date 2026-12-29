@@ -10,7 +10,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk, font
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -126,31 +126,31 @@ MC1_OPTIONS = tuple(range(5, 14))
 BASE_CLINIC = FIRST_TRIENNIUM + (15, 16)
 CLINICAL_OPTIONS = (17, 18, 19, 21, 23)
 SUBJECTS = (
-    Subject(1, "MIBCM", "Introducción a la Biología Celular y Molecular", 1, "1.er semestre", 10),
-    Subject(2, "MIBES", "Introducción a la Bioestadística", 1, "1.er semestre", 5),
-    Subject(3, "MSPHB", "Salud Pública y Humanidades", 1, "1.er semestre", 11),
-    Subject(4, "MAT1", "Aprendizaje en Territorio 1", 1, "1.er semestre", 14),
-    Subject(5, "MBCM", "Biología Celular y Molecular", 1, "2.º semestre", 37, (1,)),
-    Subject(6, "MAT2", "Aprendizaje en Territorio 2", 1, "2.º semestre", 8, (4,)),
-    Subject(7, "MANAT", "Anatomía (CBCC2)", 2, "3.er semestre", 34, (3,)),
-    Subject(8, "MBDT", "Biología del Desarrollo y de los Tejidos", 2, "3.er semestre", 11, (5,)),
-    Subject(9, "MHESA", "Histología y Embriología de Sistemas y Aparatos", 2, "4.º semestre", 6, (5,)),
-    Subject(10, "BCC3N", "Neurociencias (sin Histología)", 2, "4.º semestre", 21, (5,)),
-    Subject(11, "BCC4C", "Cardiovascular y Respiratorio (sin Histología)", 2, "4.º semestre", 18, (5,)),
-    Subject(12, "BCC5", "Digestivo, Renal, Endocrino, Metabolismo y Reproducción", 3, "5.º semestre", 45, (5, 7)),
-    Subject(13, "BCC6", "Hematología e Inmunobiología", 3, "6.º semestre", 27, (5,)),
-    Subject(14, "MC1", "Metodología Científica 1", 3, "6.º semestre", 18, (2,), MC1_OPTIONS),
-    Subject(15, "M4PNA", "Medicina en el Primer Nivel de Atención (CIMGI)", 4, "Anuales · 7.º y 8.º semestre", 20, FIRST_TRIENNIUM),
-    Subject(16, "M4BCP", "Bases Científicas de la Patología", 4, "Anuales · 7.º y 8.º semestre", 35, FIRST_TRIENNIUM),
-    Subject(17, "M4PED", "Pediatría", 4, "8.º semestre", 27, FIRST_TRIENNIUM),
-    Subject(18, "M4GYN", "Ginecología y Neonatología", 4, "8.º semestre", 28, BASE_CLINIC),
-    Subject(19, "MCM", "Clínica Médica", 5, "9.º y 10.º semestre", 87, BASE_CLINIC),
-    Subject(20, "MPMT", "Patología Médica y Terapéutica", 5, "9.º y 10.º semestre", 23, FIRST_TRIENNIUM + (16,)),
-    Subject(21, "M6CQ", "Clínica Quirúrgica", 6, "11.º y 12.º semestre", 57, BASE_CLINIC),
-    Subject(22, "M6PQ", "Patología Quirúrgica", 6, "11.º y 12.º semestre", 11, FIRST_TRIENNIUM + (16,)),
-    Subject(23, "M6MFC", "MFC – Salud Mental en Comunidad – Psicología Médica", 6, "11.º y 12.º semestre", 17, FIRST_TRIENNIUM + (15,)),
-    Subject(24, "M6MC2", "Metodología Científica 2", 6, "11.º y 12.º semestre", 25, BASE_CLINIC, CLINICAL_OPTIONS),
-    Subject(25, "INTO", "Internado Rotatorio", 7, "13.º y 14.º semestre", 146, tuple(range(1, 25))),
+    Subject(1, "MIBCM", "Introducción a la Biología Celular y Molecular", 1, "Primer semestre", 10),
+    Subject(2, "MIBES", "Introducción a la Bioestadística", 1, "Primer semestre", 5),
+    Subject(3, "MSPHB", "Salud Pública y Humanidades", 1, "Primer semestre", 11),
+    Subject(4, "MAT1", "Aprendizaje en Territorio 1", 1, "Primer semestre", 14),
+    Subject(5, "MBCM", "Biología Celular y Molecular", 1, "Segundo semestre", 37, (1,)),
+    Subject(6, "MAT2", "Aprendizaje en Territorio 2", 1, "Segundo semestre", 8, (4,)),
+    Subject(7, "MANAT", "Anatomía (CBCC2)", 2, "Tercer semestre", 34, (3,)),
+    Subject(8, "MBDT", "Biología del Desarrollo y de los Tejidos", 2, "Tercer semestre", 11, (5,)),
+    Subject(9, "MHESA", "Histología y Embriología de Sistemas y Aparatos", 2, "Cuarto semestre", 6, (5,)),
+    Subject(10, "BCC3N", "Neurociencias (sin Histología)", 2, "Cuarto semestre", 21, (5,)),
+    Subject(11, "BCC4C", "Cardiovascular y Respiratorio (sin Histología)", 2, "Cuarto semestre", 18, (5,)),
+    Subject(12, "BCC5", "Digestivo, Renal, Endocrino, Metabolismo y Reproducción", 3, "Quinto semestre", 45, (5, 7)),
+    Subject(13, "BCC6", "Hematología e Inmunobiología", 3, "Sexto semestre", 27, (5,)),
+    Subject(14, "MC1", "Metodología Científica 1", 3, "Sexto semestre", 18, (2,), MC1_OPTIONS),
+    Subject(15, "M4PNA", "Medicina en el Primer Nivel de Atención (CIMGI)", 4, "Anuales · Séptimo y octavo semestre", 20, FIRST_TRIENNIUM),
+    Subject(16, "M4BCP", "Bases Científicas de la Patología", 4, "Anuales · Séptimo y octavo semestre", 35, FIRST_TRIENNIUM),
+    Subject(17, "M4PED", "Pediatría", 4, "Octavo semestre", 27, FIRST_TRIENNIUM),
+    Subject(18, "M4GYN", "Ginecología y Neonatología", 4, "Octavo semestre", 28, BASE_CLINIC),
+    Subject(19, "MCM", "Clínica Médica", 5, "Noveno y décimo semestre", 87, BASE_CLINIC),
+    Subject(20, "MPMT", "Patología Médica y Terapéutica", 5, "Noveno y décimo semestre", 23, FIRST_TRIENNIUM + (16,)),
+    Subject(21, "M6CQ", "Clínica Quirúrgica", 6, "Undécimo y duodécimo semestre", 57, BASE_CLINIC),
+    Subject(22, "M6PQ", "Patología Quirúrgica", 6, "Undécimo y duodécimo semestre", 11, FIRST_TRIENNIUM + (16,)),
+    Subject(23, "M6MFC", "MFC – Salud Mental en Comunidad – Psicología Médica", 6, "Undécimo y duodécimo semestre", 17, FIRST_TRIENNIUM + (15,)),
+    Subject(24, "M6MC2", "Metodología Científica 2", 6, "Undécimo y duodécimo semestre", 25, BASE_CLINIC, CLINICAL_OPTIONS),
+    Subject(25, "INTO", "Internado Rotatorio", 7, "Decimotercer y decimocuarto semestre", 146, tuple(range(1, 25))),
 )
 BY_ID = {subject.id: subject for subject in SUBJECTS}
 REQUIRED_CREDITS = sum(subject.credits for subject in SUBJECTS)
@@ -164,7 +164,7 @@ def counted_extras(opt, elec):
     return EXTRA_TARGET - extra_missing(opt, elec)
 ALL_IDS = frozenset(BY_ID)
 MILESTONES = (
-    ("4.º año", "Llegar a cuarto año", frozenset(FIRST_TRIENNIUM)),
+    ("Cuarto año", "Llegar a cuarto año", frozenset(FIRST_TRIENNIUM)),
     ("Internado", "Llegar al internado", frozenset(range(1, 25))),
     ("Título", "Terminar la carrera", ALL_IDS),
 )
@@ -553,8 +553,8 @@ class MedCheck(tk.Tk):
 
     def build_course_list(self):
         previous_year, previous_term = None, None
-        year_names = {1: "1.er año", 2: "2.º año", 3: "3.er año", 4: "4.º año",
-                      5: "5.º año", 6: "6.º año", 7: "7.º año"}
+        year_names = {1: "Primer año", 2: "Segundo año", 3: "Tercer año", 4: "Cuarto año",
+                      5: "Quinto año", 6: "Sexto año", 7: "Séptimo año"}
         for subject in SUBJECTS:
             if subject.year != previous_year:
                 heading = tk.Frame(self.course_frame, bg=BG, padx=12, pady=8)
@@ -954,7 +954,8 @@ class MedCheck(tk.Tk):
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nNombres completos de años y semestres.",
+            "Versión 1.8.0 · 28/12/2026\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
             "Versión 1.7.1 · 28/12/2026\nPopup integrado para registrar optativas y electivas.",
             "Versión 1.7.0 · 28/12/2026\nRegistro de optativas y electivas con control de mínimos y guardado local.",
             "Versión 1.6.3 · 28/12/2026\nEliminación del marco exterior claro de Windows.",

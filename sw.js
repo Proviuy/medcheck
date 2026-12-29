@@ -1,4 +1,4 @@
-const CACHE="medcheck-1.8.0";
+const CACHE="medcheck-1.8.1";
 const FILES=["./","./index.html","./style.css","./subjects.js","./app.js","./manifest.webmanifest","./imagenes/logo.png","./imagenes/icon-192.png","./imagenes/icon-512.png"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("medcheck-")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

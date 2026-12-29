@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "1.8.0";
+const VERSION = "1.8.1";
 const KEY = "medcheck-progress-v1";
 const BY_ID = new Map(SUBJECTS.map(s => [s.id, s]));
 const sum = ids => [...ids].reduce((a,i)=>a+(BY_ID.get(i)?.credits||0),0);
@@ -53,7 +53,7 @@ function render(){
     if(s.year!==y){
       y=s.year;t="";
       const ys=SUBJECTS.filter(x=>x.year===y), done=ys.filter(x=>a.has(x.id));
-      html+='<div class="year-title"><strong>'+["","1.er","2.º","3.er","4.º","5.º","6.º","7.º"][y]+' año</strong><span>'+done.length+'/'+ys.length+' · '+sum(done.map(x=>x.id))+'/'+sum(ys.map(x=>x.id))+' cr.</span></div>';
+      html+='<div class="year-title"><strong>'+["","Primer","Segundo","Tercer","Cuarto","Quinto","Sexto","Séptimo"][y]+' año</strong><span>'+done.length+'/'+ys.length+' · '+sum(done.map(x=>x.id))+'/'+sum(ys.map(x=>x.id))+' cr.</span></div>';
     }
     if(s.term!==t){t=s.term;html+='<div class="term">'+esc(t)+'</div>';}
     const done=a.has(s.id), locked=!done&&!eligible(s,a);
@@ -119,6 +119,6 @@ function showExtras(editId=null){
 $("popup-content").addEventListener("click",e=>{if(e.target.closest("[data-close]"))closePopup();});
 $("manage-extras").onclick=()=>showExtras();
 $("information").onclick=()=>openPopup("Información","MedCheck · Versión "+VERSION,'<div class="copy"><p>Una aplicación personal creada para llevar un registro del avance en Medicina de la Udelar. – by Provi –</p><p>Tu progreso se guarda en este navegador. No hay cuentas, servidores de progreso ni envío de datos personales. Si borrás los datos del sitio, cambiás de dispositivo o usás una ventana privada, tu progreso puede perderse o no estar disponible.</p><p>La barra incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total), respetando los mínimos de 15 optativos y 10 electivos. El registro es orientativo: confirmá las previaturas con Bedelía.</p><p><a href="https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas" target="_blank" rel="noopener">Sistema de previaturas de FMed</a></p><p><a href="https://github.com/Proviuy/medcheck" target="_blank" rel="noopener">Repositorio y versión para PC</a></p><p>Sin fines de lucro · <a href="https://www.instagram.com/provi.uy/" target="_blank" rel="noopener">@provi.uy</a></p></div>');
-$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
+$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.8.1 · 28/12/2026</h3><p>Nombres completos de años y semestres.</p><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
 render();
 if("serviceWorker" in navigator && location.protocol!=="file:")navigator.serviceWorker.register("./sw.js").catch(()=>{});
