@@ -1,4 +1,4 @@
-# <img src="imagenes/logo.png" alt="Logo de MedCheck" width="32" height="32"> MedCheck
+# <img src="imagenes/logo.png" alt="Logo de MedCheck" width="32" height="32" align="absmiddle"> MedCheck
 
 **Tu progreso en Medicina, en un solo lugar.**
 
