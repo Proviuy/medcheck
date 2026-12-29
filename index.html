@@ -9,9 +9,25 @@
   <link rel="icon" href="imagenes/logo.png">
   <link rel="apple-touch-icon" href="imagenes/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="subjects.js"></script>
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=1.8.3">
+  <script defer src="subjects.js?v=1.8.3"></script>
+  <script defer src="app.js?v=1.8.3"></script>
+  <style>
+/* Ayuda contextual */
+.progress-heading,.modal-title-group{display:flex;align-items:center;gap:8px;min-width:0}
+.progress-heading{margin-bottom:14px}.progress-heading h2{margin:0}
+.info-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:20px;height:20px;min-width:20px;padding:0;border:1px solid var(--orange);border-radius:50%;background:transparent;color:var(--orange);font-family:system-ui,sans-serif;font-weight:700;font-size:12px;line-height:1;cursor:pointer}
+.info-icon:hover{background:var(--orange);color:var(--dark-wine)}
+.info-icon[hidden]{display:none}
+.credit-breakdown{background:var(--bg);border-radius:10px;padding:8px 16px;margin:0 0 18px}
+.credit-breakdown>div{display:flex;justify-content:space-between;align-items:center;padding:10px 0;gap:12px}
+.credit-breakdown b{color:var(--orange);white-space:nowrap}
+.credit-breakdown .credit-total{border-top:1px solid var(--line);font-size:17px}
+.minimum-highlight{color:var(--orange);text-decoration:underline;text-decoration-color:var(--orange);text-underline-offset:3px;text-decoration-thickness:2px}
+.resolution-copy{margin-top:18px;line-height:1.8;padding:14px 16px;background:var(--bg);border-radius:9px}
+.resolution-copy p{margin:0}
+#resolution-popup::backdrop{background:#201618a0;backdrop-filter:blur(4px)}
+  </style>
 </head>
 <body>
   <header class="header">

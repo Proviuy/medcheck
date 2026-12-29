@@ -10,7 +10,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk, font
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -1021,7 +1021,8 @@ class MedCheck(tk.Tk):
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nInformación sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nCorrección de iconos y actualización de estilos en la versión web.",
+            "Versión 1.8.2 · 28/12/2026\nInformación sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.",
             "Versión 1.8.1 · 28/12/2026\nNombres completos de años y semestres.",
             "Versión 1.8.0 · 28/12/2026\nProgreso total de 801 créditos, listado de optativas y electivas, edición y popups integrados con fondo oscurecido.",
             "Versión 1.7.1 · 28/12/2026\nPopup integrado para registrar optativas y electivas.",
