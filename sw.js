@@ -1,5 +1,5 @@
-const CACHE="medcheck-1.8.3";
-const FILES=["./","./index.html","./style.css?v=1.8.3","./subjects.js?v=1.8.3","./app.js?v=1.8.3","./manifest.webmanifest","./imagenes/logo.png","./imagenes/icon-192.png","./imagenes/icon-512.png"];
+const CACHE="medcheck-1.9.0";
+const FILES=["./","./index.html","./style.css?v=1.9.0","./subjects.js?v=1.9.0","./app.js?v=1.9.0","./report.js?v=1.9.0","./imagenes/report-logo.jpg","./manifest.webmanifest","./imagenes/logo.png","./imagenes/icon-192.png","./imagenes/icon-512.png"];
 self.addEventListener("install",e=>{
   e.waitUntil(caches.open(CACHE).then(c=>c.addAll(FILES.map(path=>new Request(path,{cache:"reload"})))).then(()=>self.skipWaiting()));
 });
@@ -20,3 +20,4 @@ self.addEventListener("fetch",e=>{
     }
   })());
 });
+

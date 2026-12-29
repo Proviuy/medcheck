@@ -11,6 +11,7 @@ MedCheck es una aplicación gratuita y sin fines de lucro para estudiantes de Me
 - Registrar materias aprobadas y consultar previaturas.
 - Agregar optativas y electivas.
 - Seguir tu avance hacia los **801 créditos** de la carrera.
+- Exportar un informe PDF y transferir tu progreso entre dispositivos con una copia JSON.
 
 ## 📲 Cómo instalar
 
@@ -47,6 +48,10 @@ pyw MedCheck.py
 
 Para actualizar una copia clonada, cerrá la aplicación y ejecutá `git pull` en la misma carpeta.
 
+## 💾 Copia de seguridad
+
+En **Gestionar progreso** podés exportar un informe PDF para consultar o imprimir, y guardar una copia de seguridad JSON. El archivo JSON se puede importar tanto en la versión web como en la de Python, sin cuentas ni servidores. Antes de importar, MedCheck muestra el contenido de la copia y pide confirmar el reemplazo del registro actual.
+
 ## 💡 ¿Por qué hice esta app?
 
 Soy estudiante de Medicina de la Udelar y quería tener un lugar donde llevar un registro de qué materias ya aprobé, cuáles me faltan y qué previaturas necesito para avanzar, sin andar revisando todo por separado.
@@ -58,3 +63,4 @@ No soy programador: hago estas aplicaciones pensando en mí y en las cosas que n
 El registro se basa en el [sistema de previaturas de la Facultad de Medicina](https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas). Es una herramienta orientativa: consultá con Bedelía para confirmar tu escolaridad, las equivalencias y las condiciones vigentes.
 
 **– by Provi –**
+

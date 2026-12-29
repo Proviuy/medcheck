@@ -7,10 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
 import sys
+import json
+from datetime import datetime
+from tkinter import filedialog
+from medcheck_io import backup_data, read_backup, make_report, MAX_BYTES, MAX_CREDITS
 import tkinter as tk
 from tkinter import ttk, font
 
-VERSION = "1.8.4"
+VERSION = "1.9.0"
 RELEASE_DATE = "28/12/2026"
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = APP_DIR / "progreso.sqlite3"
@@ -291,6 +295,17 @@ class ProgressStore:
                                   [(i,) for i in self.load() - approved])
             self.conn.executemany("INSERT OR IGNORE INTO aprobadas(materia_id) VALUES (?)",
                                   [(i,) for i in approved])
+
+    def replace_progress(self, approved, extras):
+        """Reemplaza ambos registros en una sola transacción."""
+        approved = set(approved)
+        if not approved <= ALL_IDS:
+            raise ValueError("Materia desconocida")
+        with self.conn:
+            self.conn.executemany("DELETE FROM aprobadas WHERE materia_id=?", [(i,) for i in self.load()-approved])
+            self.conn.executemany("INSERT OR IGNORE INTO aprobadas(materia_id) VALUES (?)", [(i,) for i in approved])
+            self.conn.execute("DELETE FROM complementarias")
+            self.conn.executemany("INSERT INTO complementarias(nombre,tipo,creditos) VALUES (?,?,?)", extras)
 
     def close(self):
         self.conn.close()
@@ -600,8 +615,14 @@ class MedCheck(tk.Tk):
             self.goal_labels.append(label)
             if i < len(MILESTONES) - 1:
                 tk.Frame(card, bg=LINE, height=1).pack(fill="x", pady=(4, 0))
-        self.saved_label = self.label(right, "✓  Progreso guardado en esta computadora", fg=MUTED, size=9, wraplength=315, justify="left")
-        self.saved_label.pack(anchor="w", pady=(8, 0))
+        progress_tools = tk.Frame(right, bg=BG)
+        progress_tools.pack(fill="x", pady=(8, 0))
+        self.saved_label = self.label(progress_tools, "✓  Guardado local", fg=MUTED, size=9, anchor="w")
+        self.saved_label.pack(side="left", fill="x", expand=True)
+        tk.Button(progress_tools, text="Gestionar progreso", command=self.show_manage_progress,
+                  bg=SURFACE, fg=ORANGE, activebackground=LINE, activeforeground=INK,
+                  font=(FONT,9,"bold"), relief="flat", bd=0, highlightthickness=0,
+                  padx=8, pady=4, cursor="hand2").pack(side="right")
         self.extra_summary = self.label(right, fg=ORANGE, size=10, anchor="w")
         self.extra_summary.pack(fill="x", pady=(8, 2))
         self.action(right, "Optativas y electivas", self.show_extras, BURGUNDY, WHITE).pack(fill="x")
@@ -1043,7 +1064,7 @@ class MedCheck(tk.Tk):
         def save():
             try:
                 c = int(credits.get())
-                if not name.get().strip() or c <= 0:
+                if not name.get().strip() or len(name.get().strip()) > 250 or c <= 0 or c > MAX_CREDITS or c + sum(v for i, _, _, v in self.store.extras() if i != editing) > MAX_CREDITS:
                     raise ValueError
             except ValueError:
                 message.configure(text="Ingresá un nombre y créditos enteros positivos.")
@@ -1107,6 +1128,115 @@ class MedCheck(tk.Tk):
             widget.bind("<Return>", lambda e: save())
         reload()
         name_entry.focus_set()
+
+    def show_manage_progress(self, notice=""):
+        body = self.open_popup("Gestionar progreso",
+                              "Exportá tu informe o trasladá tu avance a otro dispositivo.",
+                              590, 430)
+        status = self.label(body, notice, bg=SURFACE, fg=ORANGE, size=10,
+                            anchor="w", justify="left", wraplength=510)
+
+        def option(title, description, command, symbol):
+            row = tk.Frame(body, bg=BG, padx=12, pady=9, highlightbackground=LINE, highlightthickness=1)
+            row.pack(fill="x", pady=(0, 8))
+            self.label(row, symbol, bg=BG, fg=ORANGE, size=17, weight="bold", width=2).pack(side="left", padx=(0, 7))
+            PopupButton(row, "Abrir", command, compact=True).pack(side="right", padx=(7, 0))
+            texts = tk.Frame(row, bg=BG)
+            texts.pack(side="left", fill="x", expand=True)
+            self.label(texts, title, bg=BG, size=11, weight="bold", anchor="w").pack(fill="x")
+            self.label(texts, description, bg=BG, fg=MUTED, size=9, anchor="w",
+                       justify="left", wraplength=365).pack(fill="x", pady=(3, 0))
+            for widget in (row, texts, *texts.winfo_children()):
+                widget.configure(cursor="hand2")
+                widget.bind("<Button-1>", lambda e: command())
+
+        def export_pdf():
+            try:
+                pdf = make_report(SUBJECTS, self.approved, self.store.extras(), IMAGES_DIR / "report-logo.jpg")
+                name = filedialog.asksaveasfilename(parent=self, title="Guardar informe de MedCheck",
+                         initialfile=f"MedCheck_informe_{datetime.now():%Y-%m-%d}.pdf",
+                         defaultextension=".pdf", filetypes=[("Informe PDF", "*.pdf")])
+                if name:
+                    Path(name).write_bytes(pdf)
+                    status.configure(text="✓ Informe PDF guardado.")
+            except (OSError, ValueError, tk.TclError) as exc:
+                status.configure(text=f"No se pudo generar el informe: {exc}")
+
+        def export_backup():
+            try:
+                data = json.dumps(backup_data(self.approved, self.store.extras()),
+                                  ensure_ascii=False, indent=2).encode("utf-8")
+                read_backup(data, SUBJECTS)
+                name = filedialog.asksaveasfilename(parent=self, title="Guardar copia de seguridad",
+                         initialfile=f"MedCheck_respaldo_{datetime.now():%Y-%m-%d}.json",
+                         defaultextension=".json", filetypes=[("Copia JSON", "*.json")])
+                if name:
+                    Path(name).write_bytes(data)
+                    status.configure(text="✓ Copia de seguridad guardada.")
+            except (OSError, ValueError, tk.TclError) as exc:
+                status.configure(text=f"No se pudo exportar la copia: {exc}")
+
+        def import_backup():
+            try:
+                name = filedialog.askopenfilename(parent=self, title="Elegir copia de MedCheck",
+                                                 filetypes=[("Copia JSON", "*.json"), ("Todos los archivos", "*.*")])
+                if not name:
+                    return
+                path = Path(name)
+                if path.stat().st_size > MAX_BYTES:
+                    raise ValueError("El archivo es demasiado grande.")
+                with path.open("rb") as stream:
+                    approved, extras = read_backup(stream.read(MAX_BYTES+1), SUBJECTS)
+            except (OSError, ValueError, tk.TclError) as exc:
+                status.configure(text=f"No se pudo leer la copia: {exc}")
+                return
+            self.confirm_progress_import(approved, extras)
+
+        option("Exportar informe PDF", "Guardá, imprimí o compartí un resumen de la carrera.", export_pdf, "▤")
+        option("Exportar copia de seguridad", "Guardá tus materias y créditos en un archivo JSON.", export_backup, "↓")
+        option("Importar progreso", "Recuperá el registro desde una copia de MedCheck.", import_backup, "↑")
+        self.label(body, "Tus datos permanecen en tu dispositivo. Para recuperar el avance, utilizá el JSON, no el PDF.",
+                   bg=SURFACE, fg=MUTED, size=9, anchor="w", justify="left", wraplength=510).pack(fill="x", pady=(5, 0))
+        status.pack(fill="x", pady=(5, 0))
+        PopupButton(body, "Cerrar", self.close_popup).pack(side="right", pady=(3, 0))
+        body.update_idletasks()
+        self.popup.place_configure(height=min(max(430, self.popup.winfo_reqheight()), self.winfo_height()-30))
+
+    def confirm_progress_import(self, approved, extras):
+        body = self.open_popup("Importar progreso",
+                              "Revisá la copia antes de reemplazar tu registro actual.", 590, 355)
+        summary = tk.Frame(body, bg=BG, padx=13, pady=9)
+        summary.pack(fill="x")
+        rows = (("Materias aprobadas", f"{len(approved)} de {len(SUBJECTS)}"),
+                ("Optativas y electivas", f"{len(extras)} materias · {sum(c for _,_,c in extras)} cr."),
+                ("Registro actual", f"{len(self.approved)} aprobadas · {len(self.store.extras())} complementarias"))
+        for label, value in rows:
+            row = tk.Frame(summary, bg=BG)
+            row.pack(fill="x", pady=5)
+            self.label(row, label, bg=BG, fg=MUTED, size=10).pack(side="left")
+            self.label(row, value, bg=BG, fg=ORANGE, size=10, weight="bold").pack(side="right")
+        self.label(body, "Al confirmar, se reemplazará el progreso de este dispositivo.",
+                   bg=SURFACE, fg=INK, size=10, weight="bold", justify="left",
+                   wraplength=510, anchor="w").pack(fill="x", pady=(13, 4))
+        self.label(body, "Si querés conservarlo, cancelá y exportá primero una copia de seguridad.",
+                   bg=SURFACE, fg=MUTED, size=9, justify="left", wraplength=510,
+                   anchor="w").pack(fill="x")
+        status = self.label(body, bg=SURFACE, fg=CORAL, size=9, anchor="w", wraplength=510)
+        status.pack(fill="x", pady=6)
+        actions = tk.Frame(body, bg=SURFACE)
+        actions.pack(fill="x", side="bottom")
+        def apply():
+            try:
+                self.store.replace_progress(approved, extras)
+            except (sqlite3.Error, ValueError, OverflowError):
+                status.configure(text="No se pudo importar. Tu progreso no fue modificado.")
+                return
+            self.approved = set(approved)
+            self.show_manage_progress("✓ Progreso importado correctamente.")
+        PopupButton(actions, "Reemplazar progreso", apply, danger=True).pack(side="right")
+        PopupButton(actions, "Cancelar", self.show_manage_progress).pack(side="right", padx=(0, 8))
+        body.update_idletasks()
+        self.popup.place_configure(height=min(max(355, self.popup.winfo_reqheight()), self.winfo_height()-30))
 
     def show_progress_info(self):
         self.dialog("Créditos de la carrera", "Así se calcula tu progreso total.", [
@@ -1236,7 +1366,7 @@ class MedCheck(tk.Tk):
             "Aprobá una materia con su botón. Las materias bloqueadas muestran sus previaturas al tocarlas. "
             "Si destachás una materia de la que dependen otras aprobaciones, la app te pide confirmación antes de quitarlas.",
             "Tu progreso se guarda automáticamente y sin conexión en el archivo progreso.sqlite3, dentro de la carpeta MedCheck. "
-            "Para hacer una copia de seguridad, cerrá la aplicación y copiá ese archivo. No se envían datos a internet.",
+            "Para exportar o recuperar una copia JSON compatible con la versión web, o generar un informe PDF, abrí Gestionar progreso. No se envían datos a internet.",
             "Fuente oficial de las 25 unidades curriculares (2026)\n"
             "https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas",
             "La barra principal incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total). Se mantienen los mínimos de 15 optativos y 10 electivos; los excedentes no inflan el porcentaje. No se incluyen equivalencias de planes anteriores. Consultá con Bedelía para confirmar tu habilitación.",
@@ -1245,7 +1375,8 @@ class MedCheck(tk.Tk):
 
     def show_updates(self):
         self.dialog("Actualizaciones", "Historial de versiones", [
-            f"Versión {VERSION} · {RELEASE_DATE}\nNuevo menú de optativas y electivas en Python: tarjetas oscuras, acciones por materia y fondo sin trama.",
+            f"Versión {VERSION} · {RELEASE_DATE}\nExportación de informes PDF, copias JSON e importación compatible entre la web y Python.",
+            "Versión 1.8.4 · 28/12/2026\nNuevo menú de optativas y electivas en Python: tarjetas oscuras, acciones por materia y fondo sin trama.",
             "Versión 1.8.3 · 28/12/2026\nCorrección de iconos y actualización de estilos en la versión web.",
             "Versión 1.8.2 · 28/12/2026\nInformación sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.",
             "Versión 1.8.1 · 28/12/2026\nNombres completos de años y semestres.",
@@ -1337,4 +1468,5 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 

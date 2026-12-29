@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "1.8.3";
+const VERSION = "1.9.0";
 const KEY = "medcheck-progress-v1";
 const BY_ID = new Map(SUBJECTS.map(s => [s.id, s]));
 const sum = ids => [...ids].reduce((a,i)=>a+(BY_ID.get(i)?.credits||0),0);
@@ -103,7 +103,7 @@ function showExtras(editId=null){
   $("extra-form").onsubmit=e=>{
     e.preventDefault();
     const form=new FormData(e.currentTarget),name=String(form.get("name")).trim(),kind=String(form.get("kind")),credits=Number(form.get("credits"));
-    if(!name||!Number.isSafeInteger(credits)||credits<=0){$("extra-error").textContent="Ingresá un nombre y créditos enteros positivos.";return;}
+    if(!name||!Number.isSafeInteger(credits)||credits<=0||[...state.extras.filter(x=>x.id!==selected?.id),{credits}].reduce((a,x)=>a+x.credits,0)>Number.MAX_SAFE_INTEGER){$("extra-error").textContent="Ingresá un nombre y créditos enteros positivos.";return;}
     const record={id:selected?.id|| (globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)),name,kind,credits};
     const extras=selected?state.extras.map(x=>x.id===selected.id?record:x):[...state.extras,record];
     if(persist({...state,extras}))showExtras();else $("extra-error").textContent=saveError;
@@ -119,6 +119,78 @@ function showExtras(editId=null){
 }
 $("popup-content").addEventListener("click",e=>{if(e.target.closest("[data-close]"))closePopup();});
 $("manage-extras").onclick=()=>showExtras();
+
+function localDateName(){
+  const d=new Date(),pad=n=>String(n).padStart(2,"0");
+  return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+}
+function downloadLocal(data,type,filename){
+  const blob=new Blob([data],{type}),url=URL.createObjectURL(blob);
+  const link=document.createElement("a");link.href=url;link.download=filename;
+  document.body.appendChild(link);link.click();link.remove();
+  // Keep the URL alive long enough for mobile browsers to open/share the file.
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+const backupIcons={
+  pdf:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg>',
+  export:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>',
+  import:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>'
+};
+function showManageProgress(){
+  const option=(id,icon,title,description)=>'<button type="button" class="backup-option" id="'+id+'"><span class="backup-icon">'+backupIcons[icon]+'</span><span><strong>'+title+'</strong><small>'+description+'</small></span><span class="arrow" aria-hidden="true">›</span></button>';
+  openPopup("Gestionar progreso","Exportá tu informe o trasladá tu avance a otro dispositivo.",
+    '<div class="backup-options">'+option("export-pdf","pdf","Exportar informe PDF","Un resumen de tu carrera para guardar, imprimir o compartir.")+
+    option("export-backup","export","Exportar copia de seguridad","Guardá tus materias y créditos en un archivo JSON.")+
+    option("import-backup","import","Importar progreso","Recuperá el registro desde una copia de MedCheck.")+'</div>'+
+    '<input type="file" id="backup-file" accept=".json,application/json" hidden><p class="backup-notice">Tus datos permanecen en tu dispositivo. Para recuperar el progreso, utilizá el archivo JSON, no el PDF.</p>'+
+    '<p class="error" id="backup-status" role="status"></p><div class="actions"><button type="button" class="secondary" data-close>Cerrar</button></div>');
+  const status=$("backup-status");
+  $("export-pdf").onclick=()=>{
+    const button=$("export-pdf");button.disabled=true;status.textContent="Generando el informe…";
+    try{
+      const logo=MedCheckIO.logoBytes();
+      const pdf=MedCheckIO.makeReport(SUBJECTS,state,logo);
+      downloadLocal(pdf,"application/pdf","MedCheck_informe_"+localDateName()+".pdf");
+      status.textContent="✓ Informe preparado.";
+    }catch(e){status.textContent="No se pudo generar el informe. Volvé a intentar.";}
+    finally{button.disabled=false;}
+  };
+  $("export-backup").onclick=()=>{
+    try{
+      const json=JSON.stringify(MedCheckIO.backupData(state),null,2);
+      // Never offer a backup that the application itself cannot read.
+      MedCheckIO.readBackup(json,SUBJECTS);
+      downloadLocal(json,"application/json","MedCheck_respaldo_"+localDateName()+".json");
+      status.textContent="✓ Copia de seguridad preparada.";
+    }catch(e){status.textContent=e.message||"No se pudo exportar la copia.";}
+  };
+  $("import-backup").onclick=()=>$("backup-file").click();
+  $("backup-file").onchange=async e=>{
+    const file=e.target.files?.[0];e.target.value="";
+    if(!file)return;
+    try{
+      if(file.size>MedCheckIO.MAX_BYTES)throw new Error("El archivo es demasiado grande.");
+      const next=MedCheckIO.readBackup(await file.text(),SUBJECTS);
+      if(dialog.open&&$("backup-status")===status)showImportConfirmation(next);
+    }catch(err){status.textContent=err.message||"No se pudo leer la copia.";}
+  };
+}
+function showImportConfirmation(next){
+  const totals=next.extras.reduce((a,x)=>a+x.credits,0);
+  openPopup("Importar progreso","Revisá la copia antes de reemplazar tu registro actual.",
+    '<div class="import-summary"><div><span>Materias aprobadas</span><b>'+next.approved.length+' de '+SUBJECTS.length+'</b></div>'+
+    '<div><span>Optativas y electivas</span><b>'+next.extras.length+' materias · '+totals+' cr.</b></div>'+
+    '<div><span>Registro actual</span><b>'+state.approved.length+' aprobadas · '+state.extras.length+' complementarias</b></div></div>'+
+    '<p class="import-warning"><strong>Al confirmar, se reemplazará el progreso de este dispositivo.</strong> Si querés conservarlo, cancelá y exportá primero una copia de seguridad.</p>'+
+    '<p class="error" id="import-error" role="alert"></p><div class="actions"><button class="secondary" id="cancel-import">Cancelar</button><button class="wine" id="confirm-import">Reemplazar progreso</button></div>');
+  $("cancel-import").onclick=showManageProgress;
+  $("confirm-import").onclick=()=>{
+    if(persist(next)){showManageProgress();$("backup-status").textContent="✓ Progreso importado correctamente.";}
+    else $("import-error").textContent=saveError;
+  };
+}
+$("manage-progress").onclick=showManageProgress;
+
 $("progress-info").onclick=()=>openPopup("Créditos de la carrera","Así se calcula tu progreso total.",
   '<div class="credit-breakdown"><div><span>Materias obligatorias</span><b>741 cr.</b></div><div><span>Optativas y electivas</span><b>+ 60 cr.</b></div><div class="credit-total"><strong>Total para el título</strong><b>801 cr.</b></div></div>'+
   '<div class="copy"><p>Las 25 materias obligatorias del plan aportan 741 créditos. Para obtener el título, se requieren también 60 créditos en materias optativas y electivas validadas por la Facultad.</p><p>Dentro de esos 60 créditos, el mínimo es de <strong class="minimum-highlight">15 créditos en optativas</strong> y <strong class="minimum-highlight">10 créditos en electivas</strong>. Los restantes 35 se pueden distribuir entre ambas categorías.</p></div>'+
@@ -134,7 +206,8 @@ resolutionPopup.addEventListener("click",e=>{
     if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)closeResolution();
   }
 });
-$("information").onclick=()=>openPopup("Información","MedCheck · Versión "+VERSION,'<div class="copy"><p>Una aplicación personal creada para llevar un registro del avance en Medicina de la Udelar.</p><p>Tu progreso se guarda en este navegador. No hay cuentas, servidores de progreso ni envío de datos personales. Si borrás los datos del sitio, cambiás de dispositivo o usás una ventana privada, tu progreso puede perderse o no estar disponible.</p><p>La barra incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total), respetando los mínimos de 15 optativos y 10 electivos. El registro es orientativo: confirmá las previaturas con Bedelía.</p><p><a href="https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas" target="_blank" rel="noopener">Sistema de previaturas de FMed</a></p><p><a href="https://github.com/Proviuy/medcheck" target="_blank" rel="noopener">Repositorio y versión para PC</a></p><p>Sin fines de lucro · <a href="https://www.instagram.com/provi.uy/" target="_blank" rel="noopener">@provi.uy</a></p></div>');
-$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.8.3 · 28/12/2026</h3><p>Corregimos la posición de los iconos de información y la actualización de estilos al recargar.</p><h3>1.8.2 · 28/12/2026</h3><p>Información sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.</p><h3>1.8.1 · 28/12/2026</h3><p>Nombres completos de años y semestres.</p><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
+$("information").onclick=()=>openPopup("Información","MedCheck · Versión "+VERSION,'<div class="copy"><p>Una aplicación personal creada para llevar un registro del avance en Medicina de la Udelar.</p><p>Tu progreso se guarda en este navegador. No hay cuentas, servidores de progreso ni envío de datos personales. Podés exportar e importar una copia de seguridad desde Gestionar progreso. Si borrás los datos del sitio sin una copia, tu avance puede perderse o no estar disponible.</p><p>La barra incluye 741 créditos obligatorios y hasta 60 complementarios (801 en total), respetando los mínimos de 15 optativos y 10 electivos. El registro es orientativo: confirmá las previaturas con Bedelía.</p><p><a href="https://www.fmed.edu.uy/gestion/bedelia/dr-en-medicina/sistema-de-previaturas" target="_blank" rel="noopener">Sistema de previaturas de FMed</a></p><p><a href="https://github.com/Proviuy/medcheck" target="_blank" rel="noopener">Repositorio y versión para PC</a></p><p>Sin fines de lucro · <a href="https://www.instagram.com/provi.uy/" target="_blank" rel="noopener">@provi.uy</a></p></div>');
+$("updates").onclick=()=>openPopup("Actualizaciones","Historial de versiones",'<div class="copy"><h3>1.9.0 · 28/12/2026</h3><p>Exportación de informes PDF, copias de seguridad JSON e importación compatible entre la versión web y Python.</p><h3>1.8.3 · 28/12/2026</h3><p>Corregimos la posición de los iconos de información y la actualización de estilos al recargar.</p><h3>1.8.2 · 28/12/2026</h3><p>Información sobre los 801 créditos y resolución de optativas y electivas con mínimos resaltados.</p><h3>1.8.1 · 28/12/2026</h3><p>Nombres completos de años y semestres.</p><h3>1.8.0 · 28/12/2026</h3><p>Versión web instalable, progreso total de 801 créditos, lista de complementarias, edición y previaturas con aprobaciones tachadas. Popups centrados con fondo desenfocado.</p><h3>1.7.1 · 28/12/2026</h3><p>Popup integrado para registrar optativas y electivas.</p><h3>1.7.0 · 28/12/2026</h3><p>Registro de optativas y electivas con mínimos y guardado local.</p><h3>1.0.0 · 28/12/2026</h3><p>Primera versión del plan, previaturas y progreso local.</p></div>');
 render();
 if("serviceWorker" in navigator && location.protocol!=="file:")navigator.serviceWorker.register("./sw.js",{updateViaCache:"none"}).catch(()=>{});
+
